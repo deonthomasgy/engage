@@ -3,16 +3,7 @@ MAINTAINERCLEANFILES = Makefile.in aclocal.m4 config.guess config.h.in \
 		       config.sub configure depcomp install-sh ltmain.sh \
 		       missing module.desktop config.rpath mkinstalldirs
 
-SUBDIRS = src data
-
-if HAVE_PO
-
-SUBDIRS += po
-
-endif
-
-EDJE_FLAGS = -v \
-	     -id $(top_srcdir)
+SUBDIRS = src data po
 
 filesdir = $(datadir)
 files_DATA = module_icon.png module.desktop e-module-ng.edj
@@ -22,13 +13,7 @@ EXTRA_DIST = module.desktop.in \
 	     e-module-ng.edc \
 	     e_modules-engage.spec
 
-%.edj:  %.edc
-	$(EDJE_CC) $(EDJE_FLAGS) $< $@
+e-module-ng.edj: e-module-ng.edc module_icon.png
+	$(EDJE_CC) -id $(top_srcdir) $< $@
 
-clean-local:
-	rm -rf e-module-ng.edj module.desktop *~
-
-uninstall:
-	rm -rf $(DESTDIR)$(datadir)
-
-
+CLEANFILES = e-module-ng.edj

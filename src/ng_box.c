@@ -32,12 +32,9 @@ ngi_box_new(Ng *ng)
          break;
      }
 
-   const char *clip_to = edje_object_data_get(box->separator, "clip_to_background");
-
-   if (clip_to && atoi(clip_to))
-      evas_object_clip_set(box->separator, ng->bg_clip);
-
-   evas_object_clip_set(box->separator, ng->bg_clip);
+   evas_object_layer_set(box->separator, ng->layer);
+   evas_object_pass_events_set(box->separator, EINA_TRUE);
+   evas_object_clip_set(box->separator, ng->opt.clip_separator ? ng->bg_clip : ng->clip);
 
    ng->boxes = eina_list_append(ng->boxes, box);
 
@@ -47,6 +44,9 @@ ngi_box_new(Ng *ng)
 void
 ngi_box_free(Ngi_Box *box)
 {
+   if (box->cfd) e_object_del(E_OBJECT(box->cfd));
+   if (box->dnd_timer) ecore_timer_del(box->dnd_timer);
+   box->cfg->box = NULL;
    box->ng->boxes = eina_list_remove(box->ng->boxes, box);
 
    while(box->items)

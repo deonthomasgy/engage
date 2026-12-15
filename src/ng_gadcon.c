@@ -44,8 +44,7 @@ ngi_gadcon_init(void)
 void
 ngi_gadcon_shutdown(void)
 {
-   if (ngi_gadcon_hash)
-     eina_hash_free(ngi_gadcon_hash);
+   E_FREE_FUNC(ngi_gadcon_hash, eina_hash_free);
 }
 
 static char *
@@ -65,26 +64,6 @@ _ngi_gadcon_name_new()
 }
 
 static void
-_ngi_gadcon_item_cb_mouse_down(Ngi_Item *it EINA_UNUSED, Ecore_Event_Mouse_Button *ev EINA_UNUSED)
-{
-}
-
-static void
-_ngi_gadcon_item_cb_mouse_up(Ngi_Item *it EINA_UNUSED, Ecore_Event_Mouse_Button *ev EINA_UNUSED)
-{
-}
-
-static void
-_ngi_gadcon_item_cb_mouse_in(Ngi_Item *it EINA_UNUSED)
-{
-}
-
-static void
-_ngi_gadcon_item_cb_mouse_out(Ngi_Item *it EINA_UNUSED)
-{
-}
-
-static void
 _ngi_gadcon_item_cb_free(Ngi_Item *item)
 {
    Ngi_Item_Gadcon *it = (Ngi_Item_Gadcon *) item;
@@ -92,13 +71,8 @@ _ngi_gadcon_item_cb_free(Ngi_Item *item)
    if (it->gadcon)
      e_object_del(E_OBJECT(it->gadcon));
 
-   if (it->o_icon)
-     evas_object_del(it->o_icon);
-
    if (it->o_proxy)
      evas_object_del(it->o_proxy);
-
-   E_FREE(it);
 }
 
 static void
@@ -107,14 +81,12 @@ _ngi_gadcon_locked_set(void *data, int lock)
    Ng *ng = data;
 
    ngi_bar_lock(ng, lock);
-   ngi_animate(ng);
 }
 
 static Ngi_Item_Gadcon *
 _ngi_gadcon_item_new(Ngi_Box *box, Config_Gadcon *cg, Ngi_Item *after)
 {
    Ngi_Item_Gadcon *it;
-   Evas_Object *o;
    Ng *ng = box->ng;
 
    it = E_NEW(Ngi_Item_Gadcon, 1);
@@ -123,16 +95,10 @@ _ngi_gadcon_item_new(Ngi_Box *box, Config_Gadcon *cg, Ngi_Item *after)
 
    ngi_item_init_defaults((Ngi_Item*)it);
 
-   it->base.cb_mouse_in = _ngi_gadcon_item_cb_mouse_in;
-   it->base.cb_mouse_out = _ngi_gadcon_item_cb_mouse_out;
-   it->base.cb_mouse_down = _ngi_gadcon_item_cb_mouse_down;
-   it->base.cb_mouse_up = _ngi_gadcon_item_cb_mouse_up;
-   it->base.cb_drag_start = NULL; //_ngi_gadcon_item_cb_drag_start;
    it->base.cb_free = _ngi_gadcon_item_cb_free;
 
    it->gadcon = e_gadcon_swallowed_new(cg->name, 0, it->base.obj, "e.swallow.content");
    it->gadcon->instant_edit = 0;
-   /* edje_extern_object_min_size_set(it->gadcon->o_container, ng->size, ng->size); */
 
    e_gadcon_min_size_request_callback_set(it->gadcon, _ngi_gadcon_cb_gadcon_min_size_request, it);
    e_gadcon_size_request_callback_set(it->gadcon, _ngi_gadcon_cb_gadcon_size_request, it);
@@ -140,12 +106,9 @@ _ngi_gadcon_item_new(Ngi_Box *box, Config_Gadcon *cg, Ngi_Item *after)
    e_gadcon_orient(it->gadcon, ng->cfg->orient);
    e_gadcon_zone_set(it->gadcon, box->ng->zone);
    
-   if(box->ng->win->popup)
-     e_gadcon_ecore_evas_set(it->gadcon, box->ng->win->popup->ecore_evas);
-
-   if(box->ng->win->fake_iwin)
-     e_gadcon_ecore_evas_set(it->gadcon, box->ng->win->ecore_evas);
-
+   e_gadcon_ecore_evas_set(it->gadcon, e_comp->ee);
+   e_gadcon_dnd_window_set(it->gadcon, e_comp->ee_win);
+   e_gadcon_xdnd_window_set(it->gadcon, e_comp->ee_win);
    e_gadcon_util_lock_func_set(it->gadcon, _ngi_gadcon_locked_set, ng);
 
    if (after)
@@ -155,23 +118,10 @@ _ngi_gadcon_item_new(Ngi_Box *box, Config_Gadcon *cg, Ngi_Item *after)
 
    e_gadcon_populate(it->gadcon);
 
-   /* if(it->gadcon->clients)
-    *   {
-    *      char buf[256];
-    *      E_Gadcon_Client *gcc = it->gadcon->clients->data;
-    *      snprintf(buf, 256, "%s-%d", gcc->name, gcc->id);
-    *      it->label = e_datastore_get(buf);
-    *   } */
-
    evas_object_show(it->gadcon->o_container);
 
-   it->o_proxy = e_icon_add(ng->evas);
-   o = evas_object_image_add(ng->evas);
-   evas_object_image_source_set(o, it->base.obj);
-   evas_object_resize(o, 128, 128);
-   evas_object_image_fill_set(o, 0,0,128,128);
-   e_icon_object_set(it->o_proxy, o); //FIXME: Deprecated API!
-
+   it->o_proxy = evas_object_image_filled_add(ng->evas);
+   evas_object_image_source_set(it->o_proxy, it->base.obj);
    edje_object_part_swallow(it->base.over, "e.swallow.content", it->o_proxy);
    evas_object_pass_events_set(it->o_proxy, 1);
    evas_object_show(it->o_proxy);
@@ -243,19 +193,19 @@ ngi_gadcon_config(Ngi_Box *box)
 {
    E_Config_Dialog *cfd;
    E_Config_Dialog_View *v;
-   E_Container *con;
+
+   if (box->cfd) return;
 
    v = E_NEW(E_Config_Dialog_View, 1);
    if (!v)
      return;
 
-   con = e_container_current_get(e_manager_current_get());
 
    v->create_cfdata = _create_data;
    v->free_cfdata = _free_data;
    v->basic.create_widgets = _basic_create;
 
-   cfd = e_config_dialog_new(con, "Gadcon Config", "E", "_ngi_gadcon_config_dialog",
+   cfd = e_config_dialog_new(NULL, "Gadcon Config", "E", "_ngi_gadcon_config_dialog",
                              "enlightenment/shelf", 0, v, box);
    box->cfd = cfd;
    e_dialog_resizable_set(cfd->dia, 1);
@@ -293,7 +243,7 @@ _basic_create(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dialog_Data
    Evas_Object *o = NULL, *of = NULL;
    Evas_Object *ow = NULL;
 
-   o = e_widget_table_add(evas, 0);
+   o = e_widget_table_add(e_win_evas_win_get(evas), 0);
    of = e_widget_frametable_add(evas, D_("Available Gadgets"), 0);
    ow = e_widget_ilist_add(evas, 24, 24, NULL);
    e_widget_ilist_multi_select_set(ow, 1);
@@ -404,8 +354,6 @@ _load_avail_gadgets(void *data)
    E_Config_Dialog_Data *cfdata = NULL;
    E_Gadcon_Client_Class *cc;
    Eina_List *l = NULL;
-   Evas_Object *icon = NULL;
-   const char *lbl = NULL;
    Evas *evas;
    int w;
 
@@ -419,6 +367,9 @@ _load_avail_gadgets(void *data)
    e_widget_ilist_clear(cfdata->o_avail);
    EINA_LIST_FOREACH (e_gadcon_provider_list(), l, cc)
      {
+        Evas_Object *icon = NULL;
+        const char *lbl = NULL;
+
 	if (!cc)
 	  continue;
 
@@ -505,18 +456,13 @@ _load_sel_gadgets(void *data)
    e_widget_ilist_thaw(cfdata->o_sel);
    edje_thaw();
    evas_event_thaw(evas);
-   if (l)
-     eina_list_free(l);
-
-   if (l2)
-     eina_list_free(l2);
 }
 
 static void
 _cb_add(void *data, void *data2 EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata = NULL;
-   Eina_List *l, *ll, *al;
+   Eina_List *l, *al;
    char *gadcon_name;
    Ngi_Box *box;
    E_Ilist_Item *item;
@@ -531,7 +477,6 @@ _cb_add(void *data, void *data2 EINA_UNUSED)
    EINA_LIST_FOREACH(al, l, item)
      {
 	Config_Gadcon *cg;
-	E_Config_Gadcon_Client *cgc;
 	Ngi_Item_Gadcon *it;
         const char *name;
 
@@ -545,6 +490,7 @@ _cb_add(void *data, void *data2 EINA_UNUSED)
 
         cg = E_NEW(Config_Gadcon, 1);
         cg->name = eina_stringshare_add(gadcon_name);
+        free(gadcon_name);
         eina_hash_add(ngi_gadcon_hash, cg->name, cg);
         box->cfg->gadcon_items = eina_list_append(box->cfg->gadcon_items, cg);
 
@@ -553,12 +499,16 @@ _cb_add(void *data, void *data2 EINA_UNUSED)
 	if (it->gadcon->cf->clients)
 	  e_gadcon_unpopulate(it->gadcon);
 
-        EINA_LIST_FOREACH(it->gadcon->cf->clients, ll, cgc)
-	  e_gadcon_client_config_del(it->gadcon->cf, cgc);
+        while (it->gadcon->cf->clients)
+          e_gadcon_client_config_del(it->gadcon->cf, it->gadcon->cf->clients->data);
 
         if (!e_gadcon_client_config_new(it->gadcon, name))
           {
-             // FIXME free item
+             box->cfg->gadcon_items = eina_list_remove(box->cfg->gadcon_items, cg);
+             eina_hash_del_by_key(ngi_gadcon_hash, cg->name);
+             eina_stringshare_del(cg->name);
+             free(cg);
+             ngi_item_free(&it->base);
           }
         else
           {
@@ -620,25 +570,18 @@ _cb_del(void *data, void *data2 EINA_UNUSED)
 	     if (strcmp(name, cgc->name))
 	       continue;
 
-	     e_gadcon_client_config_del(it->gadcon->cf, cgc);
-
-	     cfdata->box->cfg->gadcon_items =
-	       eina_list_remove(cfdata->box->cfg->gadcon_items, it->cfg_gadcon);
-
-	     eina_hash_del_by_key(ngi_gadcon_hash, it->cfg_gadcon->name);
-
-	     e_gadcon_unpopulate(it->gadcon);
-
-	     /* it->base.obj = NULL;
-	      * it->box->items = eina_list_remove(it->box->items, it);
-	      * ngi_item_free(it); */
-
-	     ngi_item_remove((Ngi_Item*)it);
-
-	     e_config_save_queue();
-
-	     update = 1;
-	  }
+             e_gadcon_unpopulate(it->gadcon);
+             e_gadcon_client_config_del(it->gadcon->cf, cgc);
+             cfdata->box->cfg->gadcon_items =
+               eina_list_remove(cfdata->box->cfg->gadcon_items, it->cfg_gadcon);
+             eina_hash_del_by_key(ngi_gadcon_hash, it->cfg_gadcon->name);
+             eina_stringshare_del(it->cfg_gadcon->name);
+             E_FREE(it->cfg_gadcon);
+             ngi_item_remove(&it->base);
+             e_config_save_queue();
+             update = 1;
+             break;
+          }
      }
    eina_list_free(sl);
    if (update)
@@ -651,11 +594,6 @@ _cb_del(void *data, void *data2 EINA_UNUSED)
         ngi_thaw(cfdata->box->ng);
      }
 
-   if (g)
-     eina_list_free(g);
-
-   if (l)
-     eina_list_free(l);
 }
 
 static void

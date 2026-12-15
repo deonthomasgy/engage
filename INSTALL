@@ -1,10 +1,34 @@
-COMPILING and INSTALLING:
+Building from Git
+=================
 
-If you got a official release tar archive do:
-    ./autogen.sh 
-    
-Then to compile:
+Install a C compiler, make, Autoconf, Automake, Libtool, gettext, pkg-config,
+edje_cc and the development files for Enlightenment and EFL. Build against
+the same Enlightenment installation that will load the module. For a custom
+prefix, set PKG_CONFIG_PATH to include its pkgconfig directory and put its
+bin directory on PATH before configuring.
+
+For a per-user installation, run
+
+    ./autogen.sh --enable-homedir-install
     make
-
-To install (run this user):
     make install
+
+This installs Engage under ~/.e/e/modules/engage. If the desktop uses a
+custom E_HOME, set it before running autogen.sh to install under
+$E_HOME/e/modules/engage. Omit --enable-homedir-install for the system
+module directory reported by pkg-config --variable=modules enlightenment.
+The build reads the module architecture from enlightenment.pc in both cases.
+
+When building a release archive, use ./configure in place of ./autogen.sh.
+
+Loading Engage
+==============
+
+Open Settings > Extensions > Modules and load Engage. With the Message Bus
+module enabled, you can also run these commands in the desktop session.
+
+    enlightenment_remote -module-load engage
+    enlightenment_remote -module-enable engage
+    enlightenment_remote -module-list | grep engage
+
+Rebuild Engage when you change the Enlightenment module ABI.

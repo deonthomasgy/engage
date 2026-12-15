@@ -1,18 +1,12 @@
 MAINTAINERCLEANFILES = Makefile.in
 
-EDJE_FLAGS = -v -id $(top_srcdir)/data/themes -fd $(top_srcdir)/data/themes
-
 filesdir = $(datadir)
-files_DATA = \
-engage.edj
+files_DATA = engage.edj
 
+EXTRA_DIST = engage.edc bg.png status.png itask_im0.png itask_im1.png \
+             itask_im2.png itask_im3.png itask_im4.png itask_im5.png itask_im6.png
 
-EXTRA_DIST = $(files_DATA)
+engage.edj: $(EXTRA_DIST)
+	$(EDJE_CC) -id $(srcdir) -fd $(srcdir) $< $@
 
-%.edj:  %.edc
-	$(EDJE_CC) $(EDJE_FLAGS) $< $@
-
-clean-local:
-	rm -f *.edj
-
-
+CLEANFILES = engage.edj

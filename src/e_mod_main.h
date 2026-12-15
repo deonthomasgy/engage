@@ -2,14 +2,11 @@
 #define E_MOD_MAIN_H
 
 #include <e.h>
-#include <X11/Xlib.h>
 
-#ifdef ENABLE_NLS
+#ifdef ENGAGE_NLS
 # include <libintl.h>
-# define D_(string) dgettext(PACKAGE, string)
+# define D_(string) dgettext("engage", string)
 #else
-# define bindtextdomain(domain,dir)
-# define bind_textdomain_codeset(domain,codeset)
 # define D_(string) (string)
 #endif
 
@@ -45,7 +42,6 @@ typedef struct _Ngi_Item           Ngi_Item;
 typedef struct _Ngi_Item_Launcher  Ngi_Item_Launcher;
 typedef struct _Ngi_Item_Taskbar   Ngi_Item_Taskbar;
 typedef struct _Ngi_Item_Gadcon    Ngi_Item_Gadcon;
-typedef struct _Ngi_Win            Ngi_Win;
 typedef struct _Ngi_Box            Ngi_Box;
 
 struct _Config
@@ -53,14 +49,10 @@ struct _Config
   int            version;
 
   E_Module      *module;
-  Eina_List     *instances;
-  E_Menu        *menu;
-
   Eina_List     *items;
   char          *theme_path;
 
-  int            use_composite;
-  int            show_label;
+  Ecore_Idler    *init_idler;
   E_Config_Dialog *cfd;
   Eina_List       *handlers;
 };
@@ -71,11 +63,9 @@ struct _Config_Item
 
   int            show_label;
   int            show_background;
-  int            container;
   int            zone;
   int            orient;
   int            size;
-  int            window_size;
   int	         autohide;
   int	         autohide_show_urgent;
   int            hide_below_windows;
@@ -90,14 +80,12 @@ struct _Config_Item
        ENGAGE_ABOVE_ALL,
        ENGAGE_BELOW_FULLSCREEN,
        ENGAGE_ON_DESKTOP
-    } stacking, old_stacking;
+    } stacking;
 
 
   int            lock_deskswitch;
-  int            ecomorph_features;
 
   Eina_List     *boxes;
-  Eina_Bool      shaped_set;
 
   E_Config_Dialog *config_dialog;
 };
@@ -119,6 +107,7 @@ struct _Config_Box
   Eina_List     *gadcon_items;
 
   Ngi_Box       *box;
+  E_Config_Dialog *config_dialog;
 };
 
 struct _Config_Gadcon
@@ -128,33 +117,17 @@ struct _Config_Gadcon
 
 
 
-struct _Ngi_Win
-{
-  Ng                 *ng;
-  
-  int                x, y, w, h;
-  Ecore_Evas         *ecore_evas;
-  Ecore_X_Window     evas_win;
-
-  E_Popup            *popup;
-  Ecore_X_Window     input;
-  Ecore_X_Rectangle  rect;
-  E_Win              *fake_iwin;
-  E_Object           *drop_win;
-};
-
-
-
 struct _Ng
 {
-  Ngi_Win         *win;
+  Evas_Object     *input;
+  E_Layer          layer;
   Evas            *evas;
   Eina_List       *boxes;
 
   Config_Item     *cfg;
 
   E_Zone          *zone;
-  E_Shelf        *es;
+  E_Zone_Obstacle *obstacle;
 
   Evas_Object     *o_bg;
   Evas_Object     *o_frame;
@@ -162,10 +135,6 @@ struct _Ng
 
   Evas_Object     *clip;
   Evas_Object     *bg_clip;
-  Ecore_Timer     *composite_timer;
-  Ecore_Timer     *force_timer;
-  Ecore_Timer     *shaped_pointer;
-
   unsigned char    changed : 1;
 
   int              pos;  /* mouse position    */
@@ -187,17 +156,8 @@ struct _Ng
   int              hide_step;
 
   /*w = width of the bar when it is NOT zoomed*/
-  int              w, h, start; 
+  int              w, start;
   Eina_Bool        horizontal;
-  Eina_Bool        shaped_active;
-
-  enum
-    {
-       ENGAGE_WIN_COMPOSITE,
-       ENGAGE_WIN_DESKTOP,
-       ENGAGE_WIN_SHAPED
-    }win_type, win_type_preset;
-
   int              mouse_in;
   int              show_bar;
 
@@ -209,7 +169,8 @@ struct _Ng
   Ecore_Animator  *animator;
   Ecore_Timer     *mouse_in_timer;
   Ecore_Timer     *menu_wait_timer;
-  Ecore_Timer     *effect_timer;
+  E_Menu          *menu;
+  E_Drag          *drag;
 
   struct
   {
@@ -218,8 +179,6 @@ struct _Ng
     int item_spacing;
     int edge_offset;
     int bg_offset;
-    int reflection_offset;
-    double keep_overlay_pos;
     double fade_duration;
   } opt;
 };
@@ -235,22 +194,16 @@ struct _Ngi_Item
 
   unsigned int    mouse_down;
   int             pos;
-  double          displace;
   double          scale;
 
   struct
   {
-    unsigned char  start : 1;
-    unsigned char  dnd : 1;
     int            x, y;
-    int            dx, dy;
   } drag;
 
   void (*cb_free)       (Ngi_Item *it);
-  void (*cb_mouse_down) (Ngi_Item *it, Ecore_Event_Mouse_Button *ev);
-  void (*cb_mouse_up)   (Ngi_Item *it, Ecore_Event_Mouse_Button *ev);
-  void (*cb_mouse_in)   (Ngi_Item *it);
-  void (*cb_mouse_out)  (Ngi_Item *it);
+  void (*cb_mouse_down) (Ngi_Item *it, Evas_Event_Mouse_Down *ev);
+  void (*cb_mouse_up)   (Ngi_Item *it, Evas_Event_Mouse_Up *ev);
   void (*cb_drag_start) (Ngi_Item *it);
 
   double start_time;
@@ -276,9 +229,8 @@ struct _Ngi_Item_Taskbar
   Evas_Object    *o_icon;
   Evas_Object    *o_proxy;
 
-  E_Border       *border;
+  E_Client       *client;
 
-  unsigned int border_was_fullscreen;
   unsigned int urgent;
   const char  *class; /* store icccm.class...*/
 };
@@ -287,7 +239,6 @@ struct _Ngi_Item_Gadcon
 {
   Ngi_Item base;
 
-  Evas_Object    *o_icon;
   Evas_Object    *o_proxy;
 
   E_Gadcon       *gadcon;
@@ -313,16 +264,11 @@ struct _Ngi_Box
   E_Config_Dialog *cfd;
 };
 
-EAPI extern E_Module_Api e_modapi;
-EAPI void *e_modapi_init     (E_Module *m);
-EAPI int   e_modapi_shutdown (E_Module *m);
-EAPI int   e_modapi_save     (E_Module *m);
-EAPI int   e_modapi_about    (E_Module *m);
-EAPI int   e_modapi_config   (E_Module *m);
-
-EAPI E_Config_Dialog *ngi_instances_config(E_Container *con, const char *params);
-
-
+E_API extern E_Module_Api e_modapi;
+E_API void *e_modapi_init     (E_Module *m);
+E_API int   e_modapi_shutdown (E_Module *m);
+E_API int   e_modapi_save     (E_Module *m);
+E_Config_Dialog *ngi_instances_config(Evas_Object *parent, const char *params);
 
 Ng          *ngi_new                          (Config_Item *ci);
 void         ngi_free                         (Ng *ng);
@@ -335,11 +281,11 @@ void         ngi_mouse_in                     (Ng *ng);
 void         ngi_mouse_out                    (Ng *ng);
 Ngi_Item *   ngi_item_at_position_get         (Ng *ng);
 void         ngi_bar_lock                     (Ng *ng, int lock);
-Config_Item *ngi_bar_config_new               (int container_num, int zone_num);
+Config_Item *ngi_bar_config_new               (int zone_num);
 
-void         ngi_win_show                     (Ngi_Win *win);
-void         ngi_win_hide                     (Ngi_Win *win);
-void         ngi_win_position_calc            (Ngi_Win *win);
+void         ngi_config_item_free             (Config_Item *ci);
+void         ngi_config_box_free              (Config_Box *box);
+Eina_Bool    ngi_drag_start                   (Ng *ng, E_Drag *drag, Evas_Object *icon, int w, int h);
 
 Ngi_Box     *ngi_box_new                      (Ng *ng);
 void         ngi_box_free                     (Ngi_Box *box);
@@ -354,18 +300,17 @@ void         ngi_item_label_set(Ngi_Item *it, const char *label);
 void         ngi_item_free                    (Ngi_Item *it);
 void         ngi_item_show                    (Ngi_Item *it, int instant);
 void         ngi_item_remove                  (Ngi_Item *it);
-void         ngi_item_del_icon                (Ngi_Item *it);
-void         ngi_item_mouse_down              (Ngi_Item *it, Ecore_Event_Mouse_Button *ev);
-void         ngi_item_mouse_up                (Ngi_Item *it, Ecore_Event_Mouse_Button *ev);
+void         ngi_item_mouse_down              (Ngi_Item *it, Evas_Event_Mouse_Down *ev);
+void         ngi_item_mouse_up                (Ngi_Item *it, Evas_Event_Mouse_Up *ev);
 void         ngi_item_mouse_in                (Ngi_Item *it);
 void         ngi_item_mouse_out               (Ngi_Item *it);
 void         ngi_item_signal_emit             (Ngi_Item *it, char *sig);
 void         ngi_item_activate                (Ng *ng);
 
+const char  *ngi_launcher_default_get          (void);
 void         ngi_launcher_new                 (Ng *ng, Config_Box *cfg_box);
 void         ngi_launcher_remove              (Ngi_Box *box);
 
-void         ngi_taskbar_init                 (void);
 void         ngi_taskbar_new                  (Ng *ng, Config_Box *cfg_box);
 void         ngi_taskbar_remove               (Ngi_Box *box);
 
@@ -375,12 +320,12 @@ void         ngi_gadcon_new                   (Ng *ng, Config_Box *cfg_box);
 void         ngi_gadcon_remove                (Ngi_Box *box);
 void         ngi_gadcon_config                (Ngi_Box *box);
 
-void         ngi_border_menu_show             (Ngi_Box *box, E_Border *bd,
+void         ngi_border_menu_show             (Ngi_Box *box, E_Client *ec,
                                                Evas_Coord x, Evas_Coord y,
-                                               int dir, Ecore_X_Time timestamp);
+                                               int dir, unsigned int timestamp);
 
 Eina_Bool    ngi_object_theme_set(Evas_Object *obj, const char *part);
-EAPI E_Config_Dialog *ngi_configure_one(E_Container *con, const char *params);
+E_Config_Dialog *ngi_configure_one(Evas_Object *parent, const char *params);
 
 extern Config *ngi_config;
 extern E_Config_DD *ngi_conf_edd;

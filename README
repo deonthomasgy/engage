@@ -1,22 +1,23 @@
-Engage Module 
+Engage
+======
 
+Engage is a dock for the Enlightenment desktop. It combines application
+launchers, a taskbar and optional Enlightenment gadgets. This version uses
+the compositor and E_Client APIs and has been tested with Enlightenment
+0.28.99.1 on X11. See INSTALL for build and loading instructions.
 
-Engage will hold all of your open applications for fast switching and
-is also an apllication launcher.
+On first use, Engage looks for a free screen edge, starting at the bottom.
+If a window covers the dock, move the pointer to that edge to reveal it.
 
-There are three basic functionalities that you dont want to miss:
-1. If you click on an icon the corresponding  will be shown and
-   raised to the top and if its on another desk, then you will 
-   be switched right to it. 
-2. If you drag an icon out of NG the App will be shown on the
-   current desktop.
-3. Drag an icon to a pagers desk to send it there.
+  * Click a launcher to start an application.
+  * Click a task to raise its window and switch to its desktop. Double-click
+    to minimize it. Right-click to open the window menu.
+  * Drag a task to the desktop to bring it here or onto the Pager to send
+    it to another desktop.
+  * Middle-click the dock to configure its position, appearance and contents.
+    Use Settings > Extensions > Engage Instances to manage additional docks.
 
-
-lots of other stuff that you have to find out yourself for now :)
-
-Installation:
-./autogen.sh
-make 
-make install
-
+New launchers use the default IBar application list if it already exists.
+Otherwise Engage creates its own list in applications/bar/engage/.order
+under the Enlightenment user directory. Right-click a launcher and choose
+Applications to edit the list.

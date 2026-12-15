@@ -17,6 +17,7 @@ struct _E_Config_Dialog_Data
    Evas_Object *o_delete;
    Evas_Object *o_config;
 
+   E_Confirm_Dialog *confirm;
    const char  *cur_ng;
 };
 
@@ -27,8 +28,8 @@ struct _Ngi_Del_Confirm_Data
    Config_Item          *cfg;
 };
 
-EAPI E_Config_Dialog *
-ngi_instances_config(E_Container *con, const char *params)
+E_Config_Dialog *
+ngi_instances_config(Evas_Object *parent, const char *params)
 {
    E_Config_Dialog *cfd;
    E_Config_Dialog_View *v;
@@ -60,7 +61,7 @@ ngi_instances_config(E_Container *con, const char *params)
    v->free_cfdata = _free_data;
    v->basic.create_widgets = _basic_create_widgets;
 
-   cfd = e_config_dialog_new(con,
+   cfd = e_config_dialog_new(parent,
                              D_("Engage Instances"),
                              "E", "extensions/engage",
                              "enlightenment/module/ng-instances", 0, v, NULL);
@@ -81,6 +82,8 @@ static void
 _free_data(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
 {
    ngi_config->cfd = NULL;
+   if (cfdata->confirm) e_object_del(E_OBJECT(cfdata->confirm));
+   eina_stringshare_del(cfdata->cur_ng);
    E_FREE(cfdata);
 }
 
@@ -98,7 +101,7 @@ _basic_create_widgets(E_Config_Dialog *cfd, Evas *evas, E_Config_Dialog_Data *cf
    e_widget_framelist_object_append(of, cfdata->o_list);
    e_widget_list_object_append(o, of, 1, 1, 0.5);
 
-   ot = e_widget_table_add(evas, 0);
+   ot = e_widget_table_add(e_win_evas_win_get(evas), 0);
    ob = e_widget_button_add(evas, D_("Add"), "widget/add", _cb_add, cfdata, NULL);
    e_widget_table_object_append(ot, ob, 0, 0, 1, 1, 1, 1, 0, 0);
    cfdata->o_delete = e_widget_button_add(evas, D_("Delete"), "widget/del", _cb_delete, cfdata, NULL);
@@ -224,18 +227,18 @@ _cb_add(void *data, void *data2 EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
    Config_Item *cfg;
-   E_Container *con;
    E_Zone *zone;
 
    if (!cfdata)
       return;
 
-   con = e_container_current_get(e_manager_current_get());
-   zone = e_zone_current_get(con);
+   zone = e_zone_current_get();
+   if (!zone) return;
 
-   cfg = ngi_bar_config_new(con->num, zone->num);
+   cfg = ngi_bar_config_new(zone->num);
    
    ngi_new(cfg);
+   e_config_save_queue();
 
    _ilist_fill(cfdata);
 }
@@ -247,28 +250,20 @@ _cb_delete(void *data, void *data2 EINA_UNUSED)
    char buf[4096];
    Config_Item *ci;
 
+   E_Config_Dialog_Data *cfdata = data;
+   if (cfdata->confirm || !cfdata->cur_ng) return;
+   ci = eina_list_nth(ngi_config->items, e_widget_ilist_selected_get(cfdata->o_list));
+   if (!ci) return;
+
    d = E_NEW(Ngi_Del_Confirm_Data, 1);
-   if (!d)
-      return;
-
-   d->cfdata = (E_Config_Dialog_Data *)data;
-   if (!d->cfdata)
-      return;
-
-   if (!d->cfdata->cur_ng)
-      return;
-
-   ci = (Config_Item *)eina_list_nth(ngi_config->items, e_widget_ilist_selected_get(d->cfdata->o_list));
-   if (!ci)
-      return;
-
+   d->cfdata = cfdata;
    d->cfg = ci;
 
    snprintf(buf, sizeof(buf), D_("You requested to delete \"%s\".<br><br>"
                                  "Are you sure you want to delete this Instance?"),
             d->cfdata->cur_ng);
 
-   e_confirm_dialog_show(D_("Are you sure you want to delete this Instance?"),
+   cfdata->confirm = e_confirm_dialog_show(D_("Are you sure you want to delete this Instance?"),
                          "enlightenment/exit", buf, NULL, NULL, _cb_dialog_yes, NULL, d, NULL,
                          _cb_dialog_destroy, d);
 }
@@ -280,19 +275,17 @@ _cb_dialog_yes(void *data)
    if (!data)
       return;
 
-   if(d->cfg->ng)
-      ngi_free(d->cfg->ng);
-
    ngi_config->items = eina_list_remove(ngi_config->items, d->cfg);
-
-   e_config_domain_save("module.ng", ngi_conf_edd, ngi_config);
+   ngi_config_item_free(d->cfg);
+   e_config_save_queue();
 }
 
 static void
 _cb_dialog_destroy(void *data)
 {
    Ngi_Del_Confirm_Data *d = (Ngi_Del_Confirm_Data *)data;
-   _ilist_fill(d->cfdata);
+   d->cfdata->confirm = NULL;
+   if (ngi_config->cfd) _ilist_fill(d->cfdata);
    E_FREE(d);
 }
 

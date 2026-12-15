@@ -1,49 +1,20 @@
 #include "e_mod_main.h"
 
-#define WINDOW_HEIGHT   380
 #define TEXT_DIST       45
 #define SIDE_OFFSET     30
 
+static void _ngi_mouse_in(void *data, Evas *e, Evas_Object *obj, void *event);
+static void _ngi_mouse_out(void *data, Evas *e, Evas_Object *obj, void *event);
+static void _ngi_mouse_down(void *data, Evas *e, Evas_Object *obj, void *event);
+static void _ngi_mouse_up(void *data, Evas *e, Evas_Object *obj, void *event);
+static void _ngi_mouse_move(void *data, Evas *e, Evas_Object *obj, void *event);
+static Eina_Bool _ngi_cb_autohide(void *data, int type, void *event);
+static void _ngi_autohide_check(Ng *ng);
+static double _ngi_zoom_function(Ng *ng, double to, double pos);
+static Eina_Bool _ngi_animator(void *data);
+static void _ngi_redraw(Ng *ng);
+static void _ngi_label_pos_set(Ng *ng);
 
-static int            _ngi_win_free(Ngi_Win *win);
-
-static Eina_Bool      _ngi_cb_container_resize(void *data, int type, void *event);
-
-static Eina_Bool      _ngi_win_cb_mouse_in(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_mouse_out(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_mouse_down(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_mouse_up(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_mouse_move(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_mouse_wheel(void *data, int type, void *event);
-
-static Eina_Bool      _ngi_win_cb_desk_show(void *data, int type, void *event);
-static Eina_Bool      _ngi_win_cb_border_event(void *data, int type, void *event);
-
-static void           _ngi_zoom_in(Ng *ng);
-static void           _ngi_zoom_out(Ng *ng);
-static void           _ngi_item_appear(Ng *ng, Ngi_Item *it);
-static void           _ngi_item_disappear(Ng *ng, Ngi_Item *it);
-static double         _ngi_zoom_function(Ng *ng, double to, double pos);
-static Eina_Bool      _ngi_animator(void *data);
-static void           _ngi_redraw(Ng *ng);
-static int            _ngi_autohide(Ng *ng, int hide);
-static Eina_Bool      _ngi_win_border_intersects(Ng *ng);
-static void           _ngi_label_pos_set(Ng *ng);
-
-static Ngi_Win *     _ngi_composite_win_new(Ng *ng);
-static Ngi_Win *     _ngi_desktop_win_new(Ng *ng);
-static Ngi_Win *     _ngi_shaped_win_new(Ng *ng);
-
-static void          _ngi_win_stacking_auto_adjust(Ng *ng);
-static void          _ngi_win_stacking_set(Ng *ng);
-static Eina_Bool     _ngi_win_shaped_pointer_update(void *data);
-static Eina_Bool     _ngi_win_cb_change_event(void *data, int type, void *event);
-
-static int initialized = 0;
-static int mouse_win_x = 0;
-static int mouse_win_y = 0;
-
-static int ENGAGE_EVENT_WIN_CHANGE = 0;
 int engage_log;
 E_Config_DD *ngi_conf_edd = NULL;
 E_Config_DD *ngi_conf_item_edd = NULL;
@@ -52,189 +23,31 @@ E_Config_DD *ngi_conf_gadcon_edd = NULL;
 
 Config *ngi_config = NULL;
 
-E_Int_Menu_Augmentation *maug = NULL;
-
-
-static Eina_Bool
-_ngi_win_cb_composite_activated(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
+/* Layout and animation use zone-local coordinates. Only Evas and DND
+ * geometry is in the compositor's coordinate system. */
+static void
+_ngi_zone_geometry_set(Ng *ng)
 {
-   Ng *ng = data;
-   if (!ng) return EINA_TRUE;
+   E_Zone *zone = ng->zone;
 
-
-   if (ng->cfg->shaped_set || (ng->win_type != ENGAGE_WIN_COMPOSITE))
-     {
-        ng->cfg->shaped_set = EINA_FALSE;
-        ngi_config->use_composite = EINA_TRUE;
-
-        evas_object_hide(ng->o_label);
-        Eina_List *l;
-        Config_Item *ci;
-
-        INF("Composite activated");
-        EINA_LIST_FOREACH(ngi_config->items, l, ci)
-          {
-             evas_object_hide(ci->ng->o_label);
-             ngi_free(ci->ng);
-             ngi_new(ci);
-          }
-     }
-   return EINA_TRUE;
+   evas_object_move(ng->clip, zone->x, zone->y);
+   evas_object_resize(ng->clip, zone->w, zone->h);
+   evas_object_move(ng->bg_clip, zone->x, zone->y);
+   evas_object_resize(ng->bg_clip, zone->w, zone->h);
 }
 
-static Eina_Bool
-_ngi_win_cb_composite_deactivated(void *data, int type EINA_UNUSED, void *event EINA_UNUSED)
+static Evas_Object *
+_ngi_theme_object_add(Ng *ng, const char *part, const char *edge)
 {
-   Ng *ng = data;
-   if (!ng) return EINA_FALSE;
+   char group[128];
+   Evas_Object *obj = edje_object_add(ng->evas);
 
-
-   if (ng->win_type != ENGAGE_WIN_DESKTOP)
-     {
-        ng->cfg->shaped_set = EINA_FALSE;
-        ngi_config->use_composite = EINA_FALSE;
-
-        evas_object_hide(ng->o_label);
-        Eina_List *l;
-        Config_Item *ci;
-
-        INF("Composite deactivated");
-        EINA_LIST_FOREACH(ngi_config->items, l, ci)
-          {
-             evas_object_hide(ci->ng->o_label);
-             ngi_free(ci->ng);
-             ngi_new(ci);
-          }
-     }
-
-
-   return EINA_TRUE;
-}
-
-static Eina_Bool
-_ngi_win_cb_change_event(void *data, int type EINA_UNUSED, void *event EINA_UNUSED)
-{
-   Ng *ng = data;
-   if (!ng) return EINA_TRUE;
-
-   // this segfaults the desktop, we never want to change to a different shaped mode, so let's run this fix here
-   if (ng->cfg->shaped_set && !ng->shaped_active)
-     {
-        INF("ENGAGE_EVENT_WIN_CHANGE setting back to 0: Shaped was: %d", ng->cfg->shaped_set);
-        ng->cfg->shaped_set = EINA_FALSE;
-     }
-   return EINA_TRUE;
-   //
-
-
-   if (ng->cfg->shaped_set && !ng->shaped_active)
-     {
-        evas_object_hide(ng->o_label);
-        Eina_List *l;
-        Config_Item *ci;
-
-        WRN("aaaa ENGAGE_EVENT_WIN_CHANGE Shaped: %d", ng->cfg->shaped_set);
-        EINA_LIST_FOREACH(ngi_config->items, l, ci)
-          {
-             evas_object_hide(ci->ng->o_label);
-             ngi_free(ci->ng);
-             ngi_new(ci);
-             _ngi_win_shaped_pointer_update(ci->ng);
-             ci->ng->shaped_pointer =
-                ecore_timer_add(0.015, _ngi_win_shaped_pointer_update, ci->ng);
-          }
-     }
-   else if (!ng->cfg->shaped_set && ng->shaped_active)
-     {
-        Eina_List *l;
-        Config_Item *ci;
-
-        WRN("bbbb ENGAGE_EVENT_WIN_CHANGE Shaped: %d", ng->cfg->shaped_set);
-        EINA_LIST_FOREACH(ngi_config->items, l, ci)
-          {
-             ngi_free(ci->ng);
-             ngi_new(ci);
-          }
-     }
-   return EINA_TRUE;
-}
-
-static Eina_Bool
-_ngi_win_shaped_pointer_update(void *data)
-{
-   Ecore_Event_Mouse_Move ev_move;
-   int root_x, root_y;
-   int win_x, win_y;
-   Ng *ng;
-
-   ng = data;
-   ecore_x_pointer_root_xy_get(&root_x, &root_y);
-
-
-   if (ng->cfg->orient == E_GADCON_ORIENT_BOTTOM)
-     {
-        win_x = root_x - ((ng->zone->w /2) - (ng->win->rect.width /2));
-        win_y = (root_y - ng->zone->h) + ng->win->rect.height;
-
-        if (((win_x <= 1) || (win_x >= (int)ng->win->rect.width)) ||
-            ((win_y <= 1) || (win_y >= (int)ng->win->rect.height)))
-          {
-             ng->hide = EINA_TRUE;
-             ngi_mouse_out(ng);
-          }
-     }
-   else if (ng->cfg->orient == E_GADCON_ORIENT_LEFT)
-     {
-        win_x = root_x;
-        win_y = root_y - ((ng->zone->h /2) - (ng->win->rect.height /2));
-
-        if (((win_x >= (int)ng->win->rect.width) ||
-            ((win_y <= 1) || (win_y >= (int)ng->win->rect.height))))
-          {
-             ng->hide = EINA_TRUE;
-             ngi_mouse_out(ng);
-          }
-     }
-   else if (ng->cfg->orient == E_GADCON_ORIENT_RIGHT)
-     {
-        win_x = ng->zone->w - root_x;
-        win_y = root_y - ((ng->zone->h /2) - (ng->win->rect.height /2));
-
-        if (((win_x >= (int)ng->win->rect.width) ||
-            ((win_y <= 1) || (win_y >= (int)ng->win->rect.height))))
-          {
-             ng->hide = EINA_TRUE;
-             ngi_mouse_out(ng);
-          }
-     }
-   else if (ng->cfg->orient == E_GADCON_ORIENT_TOP)
-     {
-        win_x = root_x - ((ng->zone->w /2) - (ng->win->rect.width /2));
-        win_y = root_y;
-
-        if (((win_x <= 1) || (win_x >= (int)ng->win->rect.width)) ||
-            (win_y >= (int)ng->win->rect.height))
-          {
-             ng->hide = EINA_TRUE;
-             ngi_mouse_out(ng);
-          }
-     }
-
-  // INF("Zone: w=%d h=%d :: Win: x=%d y=%d", ng->zone->w, ng->zone->h, win_x, win_y);
-   if ((mouse_win_x == win_x) && (mouse_win_y == win_y))
-     return ECORE_CALLBACK_RENEW;
-
-   mouse_win_x = win_x;
-   mouse_win_y = win_y;
-
-   ev_move.x = win_x;
-   ev_move.y = win_y;
-   ev_move.root.x = root_x;
-   ev_move.root.y = root_y;
-   ev_move.event_window = ng->win->input;
-
-   _ngi_win_cb_mouse_move(ng, ECORE_EVENT_MOUSE_MOVE, &ev_move);
-   return ECORE_CALLBACK_RENEW;
+   snprintf(group, sizeof(group), "e/modules/engage/%s_%s", part, edge);
+   ngi_object_theme_set(obj, group);
+   evas_object_pass_events_set(obj, EINA_TRUE);
+   evas_object_layer_set(obj, ng->layer);
+   evas_object_clip_set(obj, ng->clip);
+   return obj;
 }
 
 Ng *
@@ -244,92 +57,56 @@ ngi_new(Config_Item *cfg)
    E_Zone *zone;
    Config_Box *cfg_box;
    Eina_List *l;
-   int alpha;
+   const char *edge;
 
-   zone = (E_Zone *)e_util_container_zone_number_get(cfg->container, cfg->zone);
-   if (!zone) return NULL;
+   zone = e_comp_zone_number_get(cfg->zone);
+   if (!zone || e_object_is_del(E_OBJECT(zone))) return NULL;
+   if (cfg->ng) return cfg->ng;
 
    ng = E_NEW(Ng, 1);
+   if (!ng) return NULL;
    cfg->ng = ng;
    ng->cfg = cfg;
-
-   ngi_config->instances = eina_list_append(ngi_config->instances, ng);
-
    ng->zone = zone;
+   ng->evas = e_comp->evas;
+   ng->show_bar = !!cfg->config_dialog;
 
-   //ng->win = _ngi_win_new(ng);
-
-   /*ng->win = _ngi_composite_win_new(ng);*/
-   if (ecore_x_screen_is_composited(e_manager_current_get()->num))
-     ng->win = _ngi_composite_win_new(ng);
-   else
+   switch (cfg->orient)
      {
-        // we never want real shaped, is ugly, slow, and better to have the dock in the desktop perfectly-good looking instead (not above possible)
-        /*if (ng->cfg->shaped_set)*/
-          /*ng->win = _ngi_shaped_win_new(ng);*/
-        /*else */
-          ng->win = _ngi_desktop_win_new(ng);
+      case E_GADCON_ORIENT_LEFT: edge = "left"; break;
+      case E_GADCON_ORIENT_RIGHT: edge = "right"; break;
+      case E_GADCON_ORIENT_TOP: edge = "top"; break;
+      default:
+        cfg->orient = E_GADCON_ORIENT_BOTTOM;
+        edge = "bottom";
      }
+   ng->horizontal = (cfg->orient == E_GADCON_ORIENT_BOTTOM) ||
+                    (cfg->orient == E_GADCON_ORIENT_TOP);
 
-   if (!ng->win)
+   switch (cfg->stacking)
      {
-        ng->win = _ngi_desktop_win_new(ng);
+      case ENGAGE_ON_DESKTOP: ng->layer = E_LAYER_DESKTOP_TOP; break;
+      case ENGAGE_ABOVE_ALL: ng->layer = E_LAYER_CLIENT_EDGE_FULLSCREEN; break;
+      default: ng->layer = E_LAYER_CLIENT_EDGE;
      }
-
-   _ngi_win_stacking_auto_adjust(ng);
 
    ng->zoom = 1.0;
-   ng->size = ng->cfg->size;
-
+   ng->size = cfg->size;
    ng->state = unzoomed;
    ng->hide_state = show;
-   ng->hide = EINA_TRUE;
-   
+
    ng->clip = evas_object_rectangle_add(ng->evas);
-   evas_object_color_set(ng->clip, 255, 255, 255, 255);
-
    ng->bg_clip = evas_object_rectangle_add(ng->evas);
-   alpha = cfg->alpha;
-   evas_object_color_set(ng->bg_clip, alpha, alpha, alpha, alpha);
+   evas_object_pass_events_set(ng->clip, EINA_TRUE);
+   evas_object_pass_events_set(ng->bg_clip, EINA_TRUE);
+   evas_object_color_set(ng->bg_clip, cfg->alpha, cfg->alpha, cfg->alpha, cfg->alpha);
+   evas_object_clip_set(ng->bg_clip, ng->clip);
+   _ngi_zone_geometry_set(ng);
+   evas_object_show(ng->clip);
 
-   ng->o_bg    = edje_object_add(ng->evas);
-   ng->o_frame = edje_object_add(ng->evas);
-   ng->o_label = edje_object_add(ng->evas);
-   ng->es = e_shelf_zone_dummy_new(zone, ng->o_frame, eina_list_count(ngi_config->instances));
-   
-   if (ng->es)
-     {
-        e_shelf_orient(ng->es, cfg->orient);
-        ng->es->cfg->autohide = ng->cfg->autohide;
-        ng->es->cfg->overlap = (ng->cfg->autohide == AUTOHIDE_OVERLAP);
-     }
-
-   switch(cfg->orient)
-     {
-      case E_GADCON_ORIENT_BOTTOM:
-	 ngi_object_theme_set(ng->o_bg,	  "e/modules/engage/bg_bottom");
-	 ngi_object_theme_set(ng->o_frame,"e/modules/engage/frame_bottom");
-	 ngi_object_theme_set(ng->o_label,"e/modules/engage/label_bottom");
-	 break;
-
-      case E_GADCON_ORIENT_TOP:
-	 ngi_object_theme_set(ng->o_bg,	  "e/modules/engage/bg_top");
-	 ngi_object_theme_set(ng->o_frame,"e/modules/engage/frame_top");
-	 ngi_object_theme_set(ng->o_label,"e/modules/engage/label_top");
-         break;
-
-      case E_GADCON_ORIENT_LEFT:
-	 ngi_object_theme_set(ng->o_bg,	  "e/modules/engage/bg_left");
-	 ngi_object_theme_set(ng->o_frame,"e/modules/engage/frame_left");
-	 ngi_object_theme_set(ng->o_label,"e/modules/engage/label_left");
-         break;
-
-      case E_GADCON_ORIENT_RIGHT:
-	 ngi_object_theme_set(ng->o_bg,	  "e/modules/engage/bg_right");
-	 ngi_object_theme_set(ng->o_frame,"e/modules/engage/frame_right");
-	 ngi_object_theme_set(ng->o_label,"e/modules/engage/label_right");
-         break;
-     }
+   ng->o_bg = _ngi_theme_object_add(ng, "bg", edge);
+   ng->o_frame = _ngi_theme_object_add(ng, "frame", edge);
+   ng->o_label = _ngi_theme_object_add(ng, "label", edge);
 
    const char *data = edje_object_data_get(ng->o_frame, "clip_separator");
    if (data) ng->opt.clip_separator = atoi(data);
@@ -346,26 +123,24 @@ ngi_new(Config_Item *cfg)
    data = edje_object_data_get(ng->o_frame, "bg_offset");
    if (data) ng->opt.bg_offset = atoi(data);
 
-   data = edje_object_data_get(ng->o_frame, "keep_overlay_pos");
-   if (data) ng->opt.keep_overlay_pos = atof(data);
-
    ng->opt.fade_duration = 0.25;
-
+   evas_object_clip_set(ng->o_bg, ng->bg_clip);
    evas_object_show(ng->o_frame);
    evas_object_show(ng->o_bg);
+   if (cfg->show_background) evas_object_show(ng->bg_clip);
 
-   evas_object_clip_set(ng->o_bg, ng->bg_clip);
-
-   if (cfg->show_label)
-     evas_object_show(ng->o_label);
-
-   if (cfg->show_background)
-     evas_object_show(ng->bg_clip);
-
-
-   ngi_win_position_calc(ng->win);
-   if(ng->win->popup)
-     e_popup_show(ng->win->popup);
+   /* The input rectangle is the only part of the dock that intercepts
+    * clicks over a client. Keep it below interactive gadgets. */
+   ng->input = evas_object_rectangle_add(ng->evas);
+   evas_object_name_set(ng->input, "Engage");
+   evas_object_color_set(ng->input, 0, 0, 0, 0);
+   evas_object_layer_set(ng->input, ng->layer);
+   evas_object_clip_set(ng->input, ng->clip);
+   evas_object_event_callback_add(ng->input, EVAS_CALLBACK_MOUSE_IN, _ngi_mouse_in, ng);
+   evas_object_event_callback_add(ng->input, EVAS_CALLBACK_MOUSE_OUT, _ngi_mouse_out, ng);
+   evas_object_event_callback_add(ng->input, EVAS_CALLBACK_MOUSE_DOWN, _ngi_mouse_down, ng);
+   evas_object_event_callback_add(ng->input, EVAS_CALLBACK_MOUSE_UP, _ngi_mouse_up, ng);
+   evas_object_event_callback_add(ng->input, EVAS_CALLBACK_MOUSE_MOVE, _ngi_mouse_move, ng);
 
    EINA_LIST_FOREACH (cfg->boxes, l, cfg_box)
    {
@@ -384,69 +159,28 @@ ngi_new(Config_Item *cfg)
             break;
         }
    }
-#define HANDLE(_event, _cb) \
-   ng->handlers = eina_list_append(ng->handlers, ecore_event_handler_add(_event, _cb, ng));
-
-   ENGAGE_EVENT_WIN_CHANGE = ecore_event_type_new();
-   if (!ng->cfg->shaped_set)
+   if (cfg->autohide == AUTOHIDE_OVERLAP || cfg->autohide == AUTOHIDE_FULLSCREEN)
      {
-        HANDLE(ECORE_EVENT_MOUSE_MOVE,        _ngi_win_cb_mouse_move);
-     }
-   HANDLE(ECORE_X_EVENT_MOUSE_OUT,       _ngi_win_cb_mouse_out);
-   HANDLE(ECORE_X_EVENT_MOUSE_IN,        _ngi_win_cb_mouse_in);
-   HANDLE(ECORE_EVENT_MOUSE_BUTTON_DOWN, _ngi_win_cb_mouse_down);
-   HANDLE(ECORE_EVENT_MOUSE_BUTTON_UP,   _ngi_win_cb_mouse_up);
-   HANDLE(ECORE_EVENT_MOUSE_WHEEL,       _ngi_win_cb_mouse_wheel);
-
-   HANDLE(E_EVENT_DESK_SHOW,       _ngi_win_cb_desk_show);
-   HANDLE(E_EVENT_BORDER_PROPERTY, _ngi_win_cb_border_event);
-   HANDLE(E_EVENT_BORDER_MOVE,     _ngi_win_cb_border_event);
-   HANDLE(E_EVENT_BORDER_RESIZE,   _ngi_win_cb_border_event);
-   HANDLE(E_EVENT_BORDER_ADD,      _ngi_win_cb_border_event);
-   HANDLE(E_EVENT_BORDER_REMOVE,   _ngi_win_cb_border_event);
-
-   HANDLE(ENGAGE_EVENT_WIN_CHANGE, _ngi_win_cb_change_event);
-   HANDLE(E_EVENT_COMPOSITE_ACTIVE, _ngi_win_cb_composite_activated);
-   HANDLE(E_EVENT_COMPOSITE_INACTIVE, _ngi_win_cb_composite_deactivated);
-#undef HANDLE
-
-
-   if (ng->cfg->autohide == AUTOHIDE_FULLSCREEN)
-     {
-	ng->hide = e_desk_current_get(ng->zone)->fullscreen_borders;
-     }
-   else if (ng->cfg->autohide == AUTOHIDE_OVERLAP)
-     {
-	ng->hide = _ngi_win_border_intersects(ng);
-     }
-   else if (ng->cfg->stacking == ENGAGE_BELOW_FULLSCREEN)
-     {
-	int fullscreen = e_desk_current_get(ng->zone)->fullscreen_borders;
-
-	if (fullscreen)
-	  e_popup_hide(ng->win->popup);
-	else
-	  e_popup_show(ng->win->popup);
-     }
-
-   if(ng->cfg->shaped_set)
-     e_popup_show(ng->win->popup);
-
-   if (ng->cfg->autohide && ng->hide)
-     {
-	ng->hide = EINA_TRUE;
-        ng->hide_step = ng->size + ng->opt.edge_offset + ng->opt.bg_offset;
-        ng->hide_state = hidden;
-
-        if(ng->cfg->shaped_set)
-          {
-             ng->hide = EINA_FALSE;
-             ng->hide_state = showing;
-          }
+        const int events[] = {
+           E_EVENT_DESK_SHOW, E_EVENT_CLIENT_ADD, E_EVENT_CLIENT_REMOVE,
+           E_EVENT_CLIENT_DESK_SET, E_EVENT_CLIENT_ZONE_SET,
+           E_EVENT_CLIENT_SHOW, E_EVENT_CLIENT_HIDE,
+           E_EVENT_CLIENT_ICONIFY, E_EVENT_CLIENT_UNICONIFY,
+           E_EVENT_CLIENT_FULLSCREEN, E_EVENT_CLIENT_UNFULLSCREEN,
+           E_EVENT_CLIENT_MOVE, E_EVENT_CLIENT_RESIZE, E_EVENT_CLIENT_PROPERTY
+        };
+        for (unsigned int i = 0; i < EINA_C_ARRAY_LENGTH(events); i++)
+          E_LIST_HANDLER_APPEND(ng->handlers, events[i], _ngi_cb_autohide, ng);
      }
 
    ngi_thaw(ng);
-
+   if (ng->hide && !ng->show_bar)
+     {
+        ng->hide_step = ng->size + ng->opt.edge_offset + ng->opt.bg_offset;
+        ng->hide_state = hidden;
+        ngi_input_extents_calc(ng);
+     }
+   evas_object_show(ng->input);
    return ng;
 }
 
@@ -454,60 +188,34 @@ void
 ngi_free(Ng *ng)
 {
    Ngi_Box *box;
-   Ecore_Event_Handler *h;
 
-   ngi_config->instances = eina_list_remove(ngi_config->instances, ng);
-
-   while(ng->boxes)
+   ng->cfg->ng = NULL;
+   E_FREE_LIST(ng->handlers, ecore_event_handler_del);
+   if (ng->menu) e_menu_deactivate(ng->menu);
+   if (ng->drag) e_object_del(E_OBJECT(ng->drag));
+   evas_object_del(ng->input);
+   while (ng->boxes)
      {
         box = ng->boxes->data;
-        if (box->cfg->type == taskbar)
-           ngi_taskbar_remove(box);
-        else if (box->cfg->type == launcher)
-           ngi_launcher_remove(box);
-        else if (box->cfg->type == gadcon)
-           ngi_gadcon_remove(box);
+        switch (box->cfg->type)
+          {
+           case taskbar: ngi_taskbar_remove(box); break;
+           case launcher: ngi_launcher_remove(box); break;
+           case gadcon: ngi_gadcon_remove(box); break;
+          }
      }
 
-   if (ng->animator)
-      ecore_animator_del(ng->animator);
+   ngi_freeze(ng);
+   if (ng->menu_wait_timer) ecore_timer_del(ng->menu_wait_timer);
+   if (ng->mouse_in_timer) ecore_timer_del(ng->mouse_in_timer);
+   if (ng->obstacle) e_object_del(E_OBJECT(ng->obstacle));
 
-   if (ng->composite_timer)
-     ecore_timer_del(ng->composite_timer);
-
-   if (ng->force_timer)
-     ecore_timer_del(ng->force_timer);
-
-   if (ng->shaped_pointer)
-     ecore_timer_del(ng->shaped_pointer);
-
-   if (ng->menu_wait_timer)
-      ecore_timer_del(ng->menu_wait_timer);
-
-   if (ng->mouse_in_timer)
-      ecore_timer_del(ng->mouse_in_timer);
-
-   if (ng->effect_timer)
-      ecore_timer_del(ng->effect_timer);
-
-   if (ng->o_bg)
-      evas_object_del(ng->o_bg);
-
-   if (ng->o_frame)
-      evas_object_del(ng->o_frame);
-
-   if (ng->clip)
-      evas_object_del(ng->clip);
-
-   if (ng->bg_clip)
-     evas_object_del(ng->bg_clip);
-
-   if (ng->win)
-      _ngi_win_free(ng->win);
-
-   EINA_LIST_FREE(ng->handlers, h)
-   ecore_event_handler_del(h);
-
+   evas_object_del(ng->o_label);
+   evas_object_del(ng->o_bg);
+   evas_object_del(ng->o_frame);
+   evas_object_del(ng->bg_clip);
+   evas_object_del(ng->clip);
+   e_comp_shape_queue();
    free(ng);
 }
 
@@ -520,484 +228,79 @@ ngi_object_theme_set(Evas_Object *obj, const char *part)
      return edje_object_file_set(obj, ngi_config->theme_path, part);
 }
 
-static void
-_ngi_win_stacking_set(Ng *ng)
+static Eina_Bool
+_ngi_cb_zone_change(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
-   if (!ng) return;
-   if (!ng->win) return;
+   Config_Item *ci;
+   Eina_List *l;
 
-   switch (ng->cfg->stacking)
+   EINA_LIST_FOREACH(ngi_config->items, l, ci)
      {
-      case ENGAGE_BELOW_FULLSCREEN:
-         //INF("ENGAGE_BELOW_FULLSCREEN");
-	 e_container_window_raise(ng->zone->container, ng->win->evas_win, E_LAYER_ABOVE);
-         e_container_window_raise(ng->zone->container, ng->win->input, E_LAYER_ABOVE);
-	 break;
-
-      case ENGAGE_ON_DESKTOP:
-         //INF("ENGAGE_ON_DESKTOP");
-         e_container_window_raise(ng->zone->container, ng->win->evas_win, E_LAYER_BELOW);
-	 e_container_window_raise(ng->zone->container, ng->win->input, E_LAYER_BELOW);
-	 break;
-
-      case ENGAGE_ABOVE_ALL:
-         //INF("ENGAGE_ABOVE_ALL");
-	 e_container_window_raise(ng->zone->container, ng->win->evas_win, E_LAYER_FULLSCREEN);
-	 e_container_window_raise(ng->zone->container, ng->win->input, 999);
+        E_Zone *zone = e_comp_zone_number_get(ci->zone);
+        if (ci->ng && (ci->ng->zone != zone || e_object_is_del(E_OBJECT(zone))))
+          {
+             if (ci->config_dialog) e_object_del(E_OBJECT(ci->config_dialog));
+             if (ci->ng) ngi_free(ci->ng);
+          }
+        if (!ci->ng)
+          ngi_new(ci);
+        else
+          {
+             _ngi_zone_geometry_set(ci->ng);
+             ngi_thaw(ci->ng);
+          }
      }
+   return ECORE_CALLBACK_PASS_ON;
 }
 
-static void
-_ngi_win_stacking_auto_adjust(Ng *ng)
+static Eina_Rectangle
+_ngi_bar_geometry(Ng *ng, int depth)
 {
-   if (!ng) return;
+   E_Zone *zone = ng->zone;
+   Eina_Rectangle r;
 
-   if (ecore_x_screen_is_composited(e_manager_current_get()->num))
+   if (ng->horizontal)
      {
-        if ((ng->cfg->stacking != ng->cfg->old_stacking) &&
-            (ng->cfg->stacking == ENGAGE_ON_DESKTOP))
-          {
-             ng->cfg->stacking = ng->cfg->old_stacking;
-          }
+        r = (Eina_Rectangle){zone->x + ng->start, zone->y, ng->w, depth};
+        if (ng->cfg->orient == E_GADCON_ORIENT_BOTTOM) r.y += zone->h - depth;
      }
    else
      {
-        if (ng->cfg->stacking != ENGAGE_ON_DESKTOP)
-          {
-             ng->cfg->old_stacking = ng->cfg->stacking;
-             ng->cfg->stacking = ENGAGE_ON_DESKTOP;
-          }
+        r = (Eina_Rectangle){zone->x, zone->y + ng->start, depth, ng->w};
+        if (ng->cfg->orient == E_GADCON_ORIENT_RIGHT) r.x += zone->w - depth;
      }
-
-   if (ng->cfg->shaped_set)
-     ng->cfg->stacking = ENGAGE_ABOVE_ALL;
-
-   _ngi_win_stacking_set(ng);
+   return r;
 }
 
-static Ngi_Win *
-_ngi_composite_win_new(Ng *ng)
-{
-   Ngi_Win *win;
-
-   win = E_NEW(Ngi_Win, 1);
-   if (!win) return NULL;
-
-   if (!ecore_x_screen_is_composited(e_manager_current_get()->num))
-     return NULL;
-
-   win->ng = ng;
-
-   INF("win_type = ENGAGE_WIN_COMPOSITE");
-   ng->win_type = ENGAGE_WIN_COMPOSITE;
-   win->popup = e_popup_new(ng->zone, 0, 0, 0, 0);
-   ecore_evas_alpha_set(win->popup->ecore_evas, 1);
-   win->popup->evas_win = ecore_evas_software_x11_window_get(win->popup->ecore_evas);
-   win->input = win->popup->evas_win;
-   win->drop_win = E_OBJECT(win->popup);
-   ng->evas = win->popup->evas;
-
-   ng->cfg->shaped_set = EINA_FALSE;
-   ngi_config->use_composite = EINA_TRUE;
-
-   e_drop_xdnd_register_set(win->input, 1);
-   ecore_x_netwm_window_type_set(win->evas_win, ECORE_X_WINDOW_TYPE_DOCK);
-
-   return win;
-}
-
-static Ngi_Win *
-_ngi_desktop_win_new(Ng *ng)
-{
-   Ngi_Win *win;
-
-   win = E_NEW(Ngi_Win, 1);
-   if (!win) return NULL;
-
-   /*if (ecore_x_screen_is_composited(e_manager_current_get()->num))*/
-     /*return NULL;*/
-
-   win->ng = ng;
-
-   INF("win_type = ENGAGE_WIN_DESKTOP");
-   ng->win_type = ENGAGE_WIN_DESKTOP;
-   ng->evas = win->ng->zone->container->bg_evas;
-
-   win->input = ecore_x_window_input_new(ng->zone->container->win, 0, 0, 1, 1);
-   ecore_x_window_show(win->input);
-   e_drop_xdnd_register_set(win->input, 1);
-
-   ng->cfg->shaped_set = EINA_FALSE;
-   // try to force value to use the same 'if's
-   ngi_config->use_composite = EINA_TRUE;
-
-   win->fake_iwin = E_OBJECT_ALLOC(E_Win, E_WIN_TYPE, NULL);
-   win->fake_iwin->x = 0;
-   win->fake_iwin->y = 0;
-   win->fake_iwin->w = 1;
-   win->fake_iwin->h = 1;
-   win->fake_iwin->evas_win = win->input;
-   win->drop_win = E_OBJECT(win->fake_iwin);
-
-   e_drop_xdnd_register_set(win->input, 1);
-   ecore_x_netwm_window_type_set(win->evas_win, ECORE_X_WINDOW_TYPE_DOCK);
-
-   return win;
-}
-
-
-static Ngi_Win *
-_ngi_shaped_win_new(Ng *ng)
-{
-   Ngi_Win *win;
-
-   win = E_NEW(Ngi_Win, 1);
-   if (!win) return NULL;
-
-   if (ecore_x_screen_is_composited(e_manager_current_get()->num))
-     return NULL;
-
-   win->ng = ng;
-   INF("win_type = ENGAGE_WIN_SHAPED");
-   ng->win_type = ENGAGE_WIN_SHAPED;
-
-   ng->shaped_active = EINA_TRUE;
-
-   win->popup = e_popup_new(ng->zone, 0, 0, 0, 0);
-   ecore_evas_alpha_set(win->popup->ecore_evas, 1);
-   win->popup->evas_win = ecore_evas_software_x11_window_get(win->popup->ecore_evas);
-   win->input = win->popup->evas_win;
-   win->drop_win = E_OBJECT(win->popup);
-   ng->evas = win->popup->evas;
-
-   ecore_evas_shaped_set(win->popup->ecore_evas, 1);
-   ng->cfg->stacking = ENGAGE_ABOVE_ALL;
-
-   e_drop_xdnd_register_set(win->input, 1);
-   ecore_x_netwm_window_type_set(win->evas_win, ECORE_X_WINDOW_TYPE_DOCK);
-
-   return win;
-}
-
-static int
-_ngi_win_free(Ngi_Win *win)
-{
-   e_drop_xdnd_register_set(win->input, 0);
-   if(win->popup)
-     e_object_del(E_OBJECT(win->popup));
-
-   if (win->fake_iwin)
-     {
-   	ecore_x_window_free(win->input);
-   	free(win->fake_iwin);
-     }
-
-   free(win);
-
-   return 1;
-}
-
-static Eina_Bool
-_ngi_cb_container_resize(void *data EINA_UNUSED, int ev_type EINA_UNUSED, void *event_info EINA_UNUSED)
-{
-   Config_Item *ci;
-   E_Zone *zone;
-   Eina_List *l;
-   Ng *ng;
-
-   if (!initialized)
-      return EINA_TRUE;
-
-   EINA_LIST_FOREACH (ngi_config->items, l, ci)
-   {
-      if (!ci->ng)
-        {
-           ngi_new(ci);
-           continue;
-        }
-
-      ng = ci->ng;
-      zone = e_util_container_zone_number_get(ci->container, ci->zone);
-      if (!zone)
-        {
-           ngi_free(ng);
-           continue;
-        }
-
-      ngi_win_position_calc(ng->win);
-      ngi_reposition(ng);
-      ngi_input_extents_calc(ng);
-      ngi_thaw(ng);
-   }
-   return EINA_TRUE;
-}
-
-static void
-_ngi_netwm_icon_geometry_set(E_Border *bd, int x, int y, int w, int h)
-{
-   unsigned int sizes[4];
-   sizes[0] = x;
-   sizes[1] = y;
-   sizes[2] = w;
-   sizes[3] = h;
-   ecore_x_window_prop_card32_set
-     (bd->win, ECORE_X_ATOM_NET_WM_ICON_GEOMETRY, sizes, 4);
-}
 void
 ngi_input_extents_calc(Ng *ng)
 {
-   int item_zoomed;
-   Ngi_Win *win = ng->win;
    Ngi_Box *box;
    Eina_List *l;
+   int depth = ng->size + ng->opt.edge_offset + ng->opt.bg_offset;
+   Eina_Rectangle r;
 
    if (ng->mouse_in)
-     item_zoomed = ng->size * ng->cfg->zoomfactor + ng->opt.bg_offset + ng->opt.edge_offset;
+     depth += ng->size * (ng->cfg->zoomfactor - 1.0);
    else if (ng->hide_state == hidden)
-     item_zoomed = 2;
-   else
-     item_zoomed = ng->size + ng->opt.bg_offset + ng->opt.edge_offset;
+     depth = 2;
 
-   switch (ng->cfg->orient)
+   r = _ngi_bar_geometry(ng, depth);
+   evas_object_move(ng->input, r.x, r.y);
+   evas_object_resize(ng->input, r.w, r.h);
+   e_comp_shape_queue();
+
+   EINA_LIST_FOREACH(ng->boxes, l, box)
      {
-      case E_GADCON_ORIENT_BOTTOM:
-         win->rect.x = ng->start;
-         if(ng->win->popup)
-           win->rect.y = ng->win->popup->h - item_zoomed;
-
-         if(ng->win->fake_iwin)
-           win->rect.y = ng->win->h - item_zoomed;
-
-         win->rect.width = ng->w;
-         win->rect.height = item_zoomed;
-         break;
-
-      case E_GADCON_ORIENT_TOP:
-         win->rect.x = ng->start;
-         win->rect.y = 0;
-         win->rect.width = ng->w;
-	 win->rect.height = item_zoomed;
-         break;
-
-      case E_GADCON_ORIENT_LEFT:
-         win->rect.x = 0;
-         win->rect.y = ng->start;
-         win->rect.width = item_zoomed;
-         win->rect.height = ng->w;
-
-         break;
-
-      case E_GADCON_ORIENT_RIGHT:
-         if(ng->win->popup)
-           win->rect.x = ng->win->popup->w - item_zoomed;
-
-         if(ng->win->fake_iwin)
-           win->rect.x = ng->win->w - item_zoomed;
-
-         win->rect.y = ng->start;
-         win->rect.width = item_zoomed;
-         win->rect.height = ng->w;
-         break;
+        if (!box->drop_handler) continue;
+        if (ng->horizontal)
+          e_drop_handler_geometry_set(box->drop_handler, ng->zone->x + box->pos,
+                                      r.y, MAX(box->w, 10), r.h);
+        else
+          e_drop_handler_geometry_set(box->drop_handler, r.x,
+                                      ng->zone->y + box->pos, r.w, MAX(box->w, 10));
      }
-
-   //e_container_window_raise(ng->zone->container, win->input, 999);//FIXME: not sure if this is still needed
-
-   if ((ngi_config->use_composite || ng->cfg->shaped_set) && (ng->win->popup))
-     {
-	ecore_x_window_shape_input_rectangles_set(win->input, &win->rect, 1);
-     }
-   else
-     {
-        if(ng->win->popup)
-          ecore_x_window_move_resize(win->input,
-				   ng->zone->x + win->popup->x + win->rect.x,
-				   ng->zone->y + win->popup->y + win->rect.y,
-				   win->rect.width, win->rect.height);
-
-        if(ng->win->fake_iwin)
-          ecore_x_window_move_resize(win->input,
-			      ng->zone->x + win->x + win->rect.x,
-			      ng->zone->y + win->y + win->rect.y,
-			      win->rect.width, win->rect.height);
-
-     }
-
-   EINA_LIST_FOREACH (ng->boxes, l, box)
-     {
-	int w = box->w;
-
-	if (!box->drop_handler)
-	  continue;
-
-	if (w < 10) w = 10;
-
-	switch (ng->cfg->orient)
-	  {
-	   case E_GADCON_ORIENT_BOTTOM:
-              if(ng->win->popup)
-                {
-                   e_drop_handler_geometry_set
-                      (box->drop_handler,
-                       ng->zone->x + box->pos,
-                       ng->zone->y + win->popup->h - item_zoomed,
-                       w, item_zoomed);
-                }
-              
-              if(ng->win->fake_iwin)
-                {
-                   e_drop_handler_geometry_set
-                      (box->drop_handler,
-                       ng->zone->x + box->pos,
-                       ng->zone->y + win->h - item_zoomed,
-                       w, item_zoomed);
-                }
-
-	      break;
-
-	   case E_GADCON_ORIENT_TOP:
-	      e_drop_handler_geometry_set
-		(box->drop_handler,
-		 ng->zone->x + box->pos,
-		 ng->zone->y,
-		 w, item_zoomed);
-	      break;
-
-	   case E_GADCON_ORIENT_LEFT:
-	      e_drop_handler_geometry_set
-		(box->drop_handler,
-		 ng->zone->x,
-		 ng->zone->y + box->pos,
-		 item_zoomed, w);
-	      break;
-
-	   case E_GADCON_ORIENT_RIGHT:
-              if(ng->win->popup)
-                {
-                   e_drop_handler_geometry_set
-                      (box->drop_handler,
-                       ng->zone->x + win->popup->w - item_zoomed,		 
-                       ng->zone->y + box->pos,		 
-                       item_zoomed, w);
-                }
-              
-              if(ng->win->fake_iwin)
-                {
-                   e_drop_handler_geometry_set
-                      (box->drop_handler,
-                       ng->zone->x + win->w - item_zoomed,		 
-                       ng->zone->y + box->pos,		 
-                       item_zoomed, w);
-                }
-
-	      break;
-	  }
-     }
-}
-
-void
-ngi_win_position_calc(Ngi_Win *win)
-{
-   Ng *ng = win->ng;
-
-   E_Gadcon_Orient orient = (E_Gadcon_Orient)ng->cfg->orient;
-   int size = WINDOW_HEIGHT;
-
-   //DBG("before_position_calc : x:%d y:%d w:%d h:%d", win->x, win->y, win->w, win->h);
-
- //  if(win->popup)
- //    DBG("POPUP:brefore_position_calc : x:%d y:%d w:%d h:%d", win->popup->x, win->popup->y, win->popup->w, win->popup->h);
-
-   switch (orient)
-     {
-      case E_GADCON_ORIENT_LEFT:
-         if(win->popup)
-            e_popup_move_resize(win->popup, 0, 0, size, ng->zone->h);
-         
-         if(win->fake_iwin)
-           {
-              win->w = size;
-              win->h = ng->zone->h;
-           }
-	 ng->horizontal = EINA_FALSE;
-	 break;
-
-      case E_GADCON_ORIENT_RIGHT:
-
-         if(win->popup)
-            e_popup_move_resize(win->popup, ng->zone->w - size, 0, size, ng->zone->h);
-         
-         if(win->fake_iwin)
-           {
-              win->h = ng->zone->h;
-              win->w = ng->zone->w;
-           }
-	 ng->horizontal = EINA_FALSE;
-	 break;
-
-      case E_GADCON_ORIENT_TOP:
-
-         if(win->popup)
-            e_popup_move_resize(win->popup, 0, 0, ng->zone->w, size);
-         
-         if(win->fake_iwin)
-           {
-              win->w = ng->zone->w;
-              win->h = size;
-           }
-	 ng->horizontal = EINA_TRUE;
-	 break;
-
-      case E_GADCON_ORIENT_BOTTOM:
-         if(win->popup)
-            e_popup_move_resize(win->popup, 0, ng->zone->h - size, ng->zone->w, size);
-         
-         if(win->fake_iwin)
-           {
-              win->w = ng->zone->w;
-              win->h = ng->zone->h;
-           }
-	 
-         ng->horizontal = EINA_TRUE;
-	 break;
-
-      default:
-	 break;
-     }
-
-   /*
-   if(win->popup)
-     DBG("after_position_calc : x:%d y:%d w:%d h:%d",
-         win->popup->x, win->popup->y, win->popup->w, win->popup->h);
-   else
-     DBG("after_position_calc : x:%d y:%d w:%d h:%d", win->x, win->y, win->w, win->h);
-   */
-
-
-   if (win->fake_iwin)
-     {
-	win->fake_iwin->x = win->x;
-	win->fake_iwin->y = win->y;
-	win->fake_iwin->w = win->w;
-	win->fake_iwin->h = win->h;
-     }
- 
-   if(win->popup)
-     {
-        evas_object_move(ng->clip, 0, win->popup->h - ng->opt.edge_offset);
-        evas_object_resize(ng->clip, win->popup->w, ng->opt.edge_offset - ng->opt.reflection_offset);
-        
-        evas_object_move(ng->bg_clip, 0, 0);
-        evas_object_resize(ng->bg_clip, win->popup->w, win->popup->h);
-     }
-   
-   if(win->fake_iwin)
-     {
-        evas_object_move(ng->clip, 0, win->h - ng->opt.edge_offset);
-        evas_object_resize(ng->clip, win->w, ng->opt.edge_offset - ng->opt.reflection_offset);
-        
-        evas_object_move(ng->bg_clip, 0, 0);
-        evas_object_resize(ng->bg_clip, win->w, win->h);
-     }
+   _ngi_autohide_check(ng);
 }
 
 static Eina_Bool
@@ -1009,18 +312,8 @@ _ngi_mouse_in_timer(void *data)
    ng->mouse_in = 1;
 
    ngi_input_extents_calc(ng);
-
+   ngi_item_activate(ng);
    ngi_animate(ng);
-
-   if(ng->cfg->show_label)
-     {
-        if (ng->item_active && ng->item_active->label && ng->item_active->label[0])
-          {
-             evas_object_show(ng->o_label);
-             edje_object_signal_emit(ng->o_label, "e,state,label,show", "e");
-             edje_object_part_text_set(ng->o_label, "e.text.label", ng->item_active->label);
-          }
-     }
 
    return EINA_FALSE;
 }
@@ -1032,39 +325,19 @@ ngi_mouse_in(Ng *ng)
      ecore_timer_del(ng->mouse_in_timer);
 
    if (ng->hide_state == hidden)
-     ng->mouse_in_timer = ecore_timer_add(0.15, _ngi_mouse_in_timer, ng);
+     ng->mouse_in_timer = ecore_timer_add(ng->cfg->hide_timeout, _ngi_mouse_in_timer, ng);
    else
      _ngi_mouse_in_timer(ng);
 }
 
-static Eina_Bool
-_ngi_win_cb_mouse_in(void *data, int type EINA_UNUSED, void *event)
+static void
+_ngi_mouse_in(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNUSED, void *event)
 {
-   Ecore_X_Event_Mouse_In *ev = event;
+   Evas_Event_Mouse_In *ev = event;
    Ng *ng = data;
 
-   if (ev->win != ng->win->input)
-      return EINA_TRUE;
-
-   if (!ecore_x_screen_is_composited(e_manager_current_get()->num) &&
-       _ngi_win_border_intersects(ng))
-     {
-        ng->cfg->shaped_set = EINA_TRUE;
-        ecore_event_add(ENGAGE_EVENT_WIN_CHANGE, NULL, NULL, NULL);
-     }
-
-   //INF("Ecore_X_Event_Mouse_In");
-   ng->pos = ng->horizontal ?
-      (ev->root.x - ng->zone->x) :
-      (ev->root.y - ng->zone->y);
-
+   ng->pos = ng->horizontal ? ev->canvas.x - ng->zone->x : ev->canvas.y - ng->zone->y;
    ngi_mouse_in(ng);
-
-
-   if (!ngi_config->use_composite)
-     evas_event_feed_mouse_in(ng->evas, ev->time, NULL);
-
-   return EINA_TRUE;
 }
 
 void
@@ -1072,39 +345,19 @@ ngi_mouse_out(Ng *ng)
 {
    ng->mouse_in = 0;
 
-   if (ng->mouse_in_timer)
-     ecore_timer_del(ng->mouse_in_timer);
-   ng->mouse_in_timer = NULL;
+   E_FREE_FUNC(ng->mouse_in_timer, ecore_timer_del);
 
    ngi_item_mouse_out(ng->item_active);
+   ng->item_active = NULL;
    edje_object_signal_emit(ng->o_label, "e,state,label,hide", "e");
 
    ngi_animate(ng);
 }
 
-static Eina_Bool
-_ngi_win_cb_mouse_out(void *data, int type EINA_UNUSED, void *event)
+static void
+_ngi_mouse_out(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNUSED, void *event EINA_UNUSED)
 {
-   Ecore_X_Event_Mouse_Out *ev = event;
-   Ng *ng = data;
-
-   if (ev->win != ng->win->input)
-      return EINA_TRUE;
-
-   if ((((mouse_win_x >= 1) && (mouse_win_x <= (int)ng->win->rect.width)) ||
-       ((mouse_win_y >= 1) && (mouse_win_y <= (int)ng->win->rect.height))) &&
-       (ng->cfg->shaped_set))
-     return EINA_TRUE;
-
-   ngi_mouse_out(ng);
-
-   if (ng->cfg->shaped_set)
-     ng->hide = EINA_TRUE;
-
-   if (!ngi_config->use_composite)
-     evas_event_feed_mouse_out(ng->evas, ev->time, NULL);
-
-   return EINA_TRUE;
+   ngi_mouse_out(data);
 }
 
 static Eina_Bool
@@ -1123,7 +376,7 @@ _ngi_menu_wait_timer_cb(void *data)
 {
    Ng *ng = data;
 
-   if (e_menu_grab_window_get())
+   if (e_menu_active_get())
      {
         edje_object_signal_emit(ng->o_label, "e,state,label,hide", "e");
 	return EINA_TRUE;
@@ -1135,143 +388,96 @@ _ngi_menu_wait_timer_cb(void *data)
    return EINA_FALSE;
 }
 
-static Eina_Bool
-_ngi_win_cb_mouse_down(void *data, int type EINA_UNUSED, void *event)
+static void
+_ngi_mouse_down(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNUSED, void *event)
 {
-   Ecore_Event_Mouse_Button *ev = event;
+   Evas_Event_Mouse_Down *ev = event;
    Ng *ng = data;
-
-   if (ev->event_window != ng->win->input)
-      return EINA_TRUE;
-
    Ngi_Item *it = ng->item_active;
 
-   if (ev->buttons == 2)
+   if (ev->button == 2)
      {
         ngi_configure_module(ng->cfg);
-        return EINA_TRUE;
+        return;
      }
-   else if (ng->item_active && ev->buttons == 1)
+   if (it && ev->button == 1 && it->cb_drag_start)
      {
-        it->drag.x = ev->root.x;
-        it->drag.y = ev->root.y;
-        it->drag.start = 1;
-        it->drag.dnd = 0;
-
-	if (it->cb_drag_start)
-	  ng->item_drag = it;
+        it->drag.x = ev->canvas.x;
+        it->drag.y = ev->canvas.y;
+        ng->item_drag = it;
      }
-
    ngi_item_mouse_down(it, ev);
-
-   if (!ngi_config->use_composite)
-     {
-	Evas_Button_Flags flags = EVAS_BUTTON_NONE;
-	if (ev->double_click) flags |= EVAS_BUTTON_DOUBLE_CLICK;
-	if (ev->triple_click) flags |= EVAS_BUTTON_TRIPLE_CLICK;
-	evas_event_feed_mouse_down(ng->evas, ev->buttons, flags, ev->timestamp, NULL);
-     }
-
-   /* if a grab window appears shortly after clicking the
-      bar it probably is a menu that belongs to a item */
-   if (ng->menu_wait_timer)
-      ecore_timer_del(ng->menu_wait_timer);
-
-   ng->menu_wait_timer =
-      ecore_timer_add(0.1, _ngi_menu_wait_timer_cb, ng);
-
-   return EINA_TRUE;
+   if (ng->menu_wait_timer) ecore_timer_del(ng->menu_wait_timer);
+   ng->menu_wait_timer = ecore_timer_add(0.1, _ngi_menu_wait_timer_cb, ng);
 }
 
-static Eina_Bool
-_ngi_win_cb_mouse_up(void *data, int type EINA_UNUSED, void *event)
+static void
+_ngi_mouse_up(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNUSED, void *event)
 {
-   Ecore_Event_Mouse_Button *ev = event;
    Ng *ng = data;
 
-   if (ev->event_window != ng->win->input)
-      return EINA_TRUE;
-
-   if (ng->item_active)
-     {
-        ngi_item_mouse_up(ng->item_active, ev);
-	evas_event_feed_mouse_up(ng->evas, ev->buttons, EVAS_BUTTON_NONE, ev->timestamp, NULL);
-
-        if (ng->item_drag)
-          {
-             ng->item_drag->drag.start = 0;
-             ng->item_drag = NULL;
-          }
-     }
-
-   return EINA_TRUE;
+   if (ng->item_drag && ng->item_drag != ng->item_active)
+     ng->item_drag->mouse_down = 0;
+   ng->item_drag = NULL;
+   ngi_item_mouse_up(ng->item_active, event);
 }
 
-static Eina_Bool
-_ngi_win_cb_mouse_wheel(void *data, int type EINA_UNUSED, void *event)
+static void
+_ngi_mouse_move(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNUSED, void *event)
 {
-   Ecore_Event_Mouse_Wheel *ev = event;
+   Evas_Event_Mouse_Move *ev = event;
    Ng *ng = data;
+   int x = ev->cur.canvas.x, y = ev->cur.canvas.y;
 
-   if (ev->event_window != ng->win->input)
-      return EINA_TRUE;
-
-   if (!ngi_config->use_composite)
-     evas_event_feed_mouse_wheel(ng->evas, ev->direction, ev->z, ev->timestamp, NULL);
-
-   return EINA_TRUE;
-}
-
-static Eina_Bool
-_ngi_win_cb_mouse_move(void *data, int type EINA_UNUSED, void *event)
-{
-   Ecore_Event_Mouse_Move *ev = event;
-   Ng *ng = data;
-
-   if (ev->event_window != ng->win->input)
-      return EINA_TRUE;
-
-   ng->pos = ng->horizontal ? ev->root.x : ev->root.y;
-
-   ng->pos -= ng->horizontal ? ng->zone->x : ng->zone->y;
-
-   //WRN("X:%d :: Y:%d RECT: %dx%d", ev->x, ev->y, ng->win->rect.width, ng->win->rect.height);
-   if (!ng->mouse_in)
-     return EINA_TRUE;
-
+   ng->pos = ng->horizontal ? x - ng->zone->x : y - ng->zone->y;
+   if (!ng->mouse_in) return;
    ngi_item_activate(ng);
-
-   if (!ngi_config->use_composite)
-     evas_event_feed_mouse_move(ng->evas,
-				ev->x + ng->win->rect.x,
-				ev->y + ng->win->rect.y,
-				ev->timestamp, NULL);
 
    if (ng->item_drag)
      {
-        int dx = ev->root.x - ng->item_drag->drag.x;
-        int dy = ev->root.y - ng->item_drag->drag.y;
+        Ngi_Item *it = ng->item_drag;
+        int dx = x - it->drag.x, dy = y - it->drag.y;
 
-        if (((dx * dx) + (dy * dy)) > (e_config->drag_resist * e_config->drag_resist))
+        if (dx * dx + dy * dy > e_config->drag_resist * e_config->drag_resist)
           {
-             ng->item_drag->drag.dnd = 1;
-             ng->item_drag->drag.start = 0;
-
-	     ng->item_drag->cb_drag_start(ng->item_drag);
-             ngi_item_mouse_out(ng->item_active);
-
-             ng->item_active = NULL;
              ng->item_drag = NULL;
+             it->mouse_down = 0;
+             it->cb_drag_start(it);
+             if (ng->drag) ngi_mouse_out(ng);
           }
      }
-
    ngi_animate(ng);
-
-   return EINA_TRUE;
 }
 
-/**************************************************************************/
+static void
+_ngi_drag_del(void *data)
+{
+   Ng *ng = e_object_data_get(E_OBJECT(data));
 
+   ng->drag = NULL;
+   ngi_bar_lock(ng, 0);
+}
+
+Eina_Bool
+ngi_drag_start(Ng *ng, E_Drag *drag, Evas_Object *icon, int w, int h)
+{
+   int x, y;
+
+   if (icon) e_drag_object_set(drag, icon);
+   e_drag_resize(drag, w, h);
+   evas_pointer_canvas_xy_get(ng->evas, &x, &y);
+   if (!e_drag_start(drag, x, y))
+     {
+        e_object_del(E_OBJECT(drag));
+        return EINA_FALSE;
+     }
+
+   ng->drag = drag;
+   e_object_data_set(E_OBJECT(drag), ng);
+   e_object_del_attach_func_set(E_OBJECT(drag), _ngi_drag_del);
+   ngi_bar_lock(ng, 1);
+   return EINA_TRUE;
+}
 
 Ngi_Item *
 ngi_item_at_position_get(Ng *ng)
@@ -1443,10 +649,7 @@ _ngi_zoom_in(Ng *ng)
 	ng->state = zooming;
      }
 
-   if (!ng->cfg->shaped_set)
-     z = _ngi_anim_advance_in(ng->start_zoom, ng->cfg->zoom_duration);
-   else
-     z = _ngi_anim_advance_in(ng->start_zoom, 0.60);
+   z = _ngi_anim_advance_in(ng->start_zoom, ng->cfg->zoom_duration);
 
    ng->zoom = 1.0 + (ng->cfg->zoomfactor - 1.0) * z;
 
@@ -1466,20 +669,15 @@ _ngi_zoom_out(Ng *ng)
      {
 	double now = ecore_time_get();
 
-	if ((ng->state == zooming) && !ng->cfg->shaped_set)
+	if (ng->state == zooming)
 	  ng->start_zoom = now - (ng->cfg->zoom_duration - (now - ng->start_zoom));
-        else if ((ng->state == zooming) && ng->cfg->shaped_set)
-	  ng->start_zoom = now - (0.60 - (now - ng->start_zoom));
 	else
 	  ng->start_zoom = now;
 
 	ng->state = unzooming;
      }
 
-   if (!ng->cfg->shaped_set)
-     z = _ngi_anim_advance_out(ng->start_zoom, ng->cfg->zoom_duration);
-   else
-     z = _ngi_anim_advance_out(ng->start_zoom, 0.60);
+   z = _ngi_anim_advance_out(ng->start_zoom, ng->cfg->zoom_duration);
 
    ng->zoom = 1.0 + (ng->cfg->zoomfactor - 1.0) * z;
 
@@ -1488,8 +686,7 @@ _ngi_zoom_out(Ng *ng)
         ng->zoom = 1.0;
         ng->state = unzoomed;
 
-	if (!ng->hide)
-	  ngi_input_extents_calc(ng);
+	ngi_input_extents_calc(ng);
 
         if (ng->item_active)
           {
@@ -1505,8 +702,6 @@ _ngi_autohide(Ng *ng, int hide)
    double duration = ng->cfg->zoom_duration;
    double step = ng->hide_step;
    double hide_max = ng->size + ng->opt.edge_offset + ng->opt.bg_offset;
-
-   if (ng->cfg->shaped_set) duration = 0.60;
 
    if (hide)
      {
@@ -1532,12 +727,6 @@ _ngi_autohide(Ng *ng, int hide)
 	     ng->hide_state = hidden;
 	     ng->hide_step = hide_max;
 	     ngi_input_extents_calc(ng);
-
-             if (ng->shaped_active && ng->cfg->shaped_set)
-               {
-                  ng->cfg->shaped_set = EINA_FALSE;
-                  ecore_event_add(ENGAGE_EVENT_WIN_CHANGE, NULL, NULL, NULL);
-               }
 
 	     return 0;
 	  }
@@ -1658,16 +847,11 @@ ngi_reposition(Ng *ng)
    Ngi_Item *item;
    int size = ng->size;
    int cnt = 0, end;
-   int width = 0;
-
-   if(ng->win->popup)
-      width = ng->horizontal ? ng->win->popup->w : ng->win->popup->h;
-
-   if(ng->win->fake_iwin)
-      width = ng->horizontal ? ng->win->w : ng->win->h;
+   int width = ng->horizontal ? ng->zone->w : ng->zone->h;
 
    for (;;)
      {
+	cnt = 0;
 	ng->w = 0;
 
 	EINA_LIST_FOREACH (ng->boxes, l, box)
@@ -1719,73 +903,7 @@ ngi_reposition(Ng *ng)
       }
    }
 
-   if (!ng->cfg->ecomorph_features)
-     return;
-
-   if (ng->items_show || ng->items_remove)
-      return;
-
-   /* FIXME */
-   EINA_LIST_FOREACH (ng->boxes, l, box)
-     {
-	Ngi_Item_Taskbar *it;
-
-	if (!(box->cfg->type == taskbar))
-	  continue;
-
-	switch(ng->cfg->orient)
-	  {
-	   case E_GADCON_ORIENT_BOTTOM:
-	      EINA_LIST_FOREACH(box->items, ll, it)
-                {
-                   if(ng->win->popup)
-                     _ngi_netwm_icon_geometry_set
-                        (it->border, it->base.pos, 
-                         (ng->win->popup->y + ng->win->popup->h) - size, 
-                         size, size);
-
-                   if(ng->win->fake_iwin)
-                     _ngi_netwm_icon_geometry_set
-                        (it->border, it->base.pos, 
-                         (ng->win->y + ng->win->h) - size, 
-                         size, size);
-                }
-	      break;
-
-	   case E_GADCON_ORIENT_TOP:
-	      EINA_LIST_FOREACH(box->items, ll, it)
-		_ngi_netwm_icon_geometry_set
-		(it->border, it->base.pos,
-		 ng->hide_step, size, size);
-	      break;
-
-	   case E_GADCON_ORIENT_LEFT:
-	      EINA_LIST_FOREACH(box->items, ll, it)
-		_ngi_netwm_icon_geometry_set
-		(it->border, ng->hide_step,
-		 it->base.pos, size, size);
-	      break;
-
-	   case E_GADCON_ORIENT_RIGHT:
-	      EINA_LIST_FOREACH(box->items, ll, it)
-                {
-                   if(ng->win->popup)
-                     _ngi_netwm_icon_geometry_set
-                        (it->border, 
-                         (ng->win->popup->x + ng->win->popup->w) - size, 
-                         it->base.pos, size, size);
-
-                   if(ng->win->fake_iwin)
-                     _ngi_netwm_icon_geometry_set
-                        (it->border, 
-                         (ng->win->x + ng->win->w) - size, 
-                         it->base.pos, size, size);
-                }
-	      break;
-	  }
-     }
 }
-
 
 static double
 _ngi_zoom_function(Ng *ng, double to, double pos)
@@ -1819,41 +937,22 @@ _ngi_zoom_function(Ng *ng, double to, double pos)
 static void
 _ngi_label_pos_set(Ng *ng)
 {
-   int off;
+   int off, pos, x, y;
 
-   if (!ng->item_active)
-     return;
+   if (!ng->item_active) return;
+   off = ng->size * ng->zoom + ng->opt.edge_offset + TEXT_DIST - ng->hide_step;
+   pos = ng->item_active->pos + ng->size / 2;
+   x = ng->horizontal ? pos : off;
+   y = ng->horizontal ? off : pos;
+   if (ng->cfg->orient == E_GADCON_ORIENT_BOTTOM) y = ng->zone->h - off;
+   if (ng->cfg->orient == E_GADCON_ORIENT_RIGHT) x = ng->zone->w - off;
+   evas_object_move(ng->o_label, ng->zone->x + x, ng->zone->y + y);
+}
 
-   off = (ng->size * ng->zoom) + ng->opt.edge_offset + TEXT_DIST;
-
-   switch (ng->cfg->orient)
-     {
-      case E_GADCON_ORIENT_BOTTOM:
-         if(ng->win->popup)
-           evas_object_move(ng->o_label, ng->item_active->pos + ng->size/2, (ng->win->popup->h + ng->hide_step) - off);
-
-         if(ng->win->fake_iwin)
-           evas_object_move(ng->o_label, ng->item_active->pos + ng->size/2, (ng->win->h + ng->hide_step) - off);
-	 break;
-
-      case E_GADCON_ORIENT_TOP:
-	 evas_object_move(ng->o_label, ng->item_active->pos + ng->size/2,
-			  (off - ng->hide_step));
-	 break;
-      case E_GADCON_ORIENT_RIGHT:
-
-         if(ng->win->popup)
-           evas_object_move(ng->o_label, (ng->win->popup->w + ng->hide_step) - off, ng->item_active->pos + ng->size/2);
-
-         if(ng->win->fake_iwin)
-           evas_object_move(ng->o_label, (ng->win->w + ng->hide_step) - off, ng->item_active->pos + ng->size/2);
-	 break;
-
-      case E_GADCON_ORIENT_LEFT:
-	 evas_object_move(ng->o_label, (off - ng->hide_step),
-			  ng->item_active->pos + ng->size/2);
-	 break;
-     }
+static void
+_ngi_move(Ng *ng, Evas_Object *obj, int x, int y)
+{
+   evas_object_move(obj, ng->zone->x + x, ng->zone->y + y);
 }
 
 static void
@@ -1866,7 +965,7 @@ _ngi_redraw(Ng *ng)
    double pos, pos2;
    int end1, end2, size_spacing, hide_step;
    int bw = 0, bh = 0, bx = 0, by = 0;
-   int w = 0, h = 0;
+   int w = ng->zone->w, h = ng->zone->h;
 
    Config_Item *cfg = ng->cfg;
 
@@ -1874,19 +973,6 @@ _ngi_redraw(Ng *ng)
    int separator_width = ng->opt.separator_width;
 
    int cnt = 0;
-   /* double disp = 0.0; */
-
-   if(ng->win->popup)
-     {
-        w = ng->win->popup->w;
-        h = ng->win->popup->h;
-     }
-
-   if(ng->win->fake_iwin)
-     {
-        w = ng->win->w;
-        h = ng->win->h;
-     }
 
    if (cfg->autohide)
      hide_step = ng->hide_step;
@@ -1932,9 +1018,9 @@ _ngi_redraw(Ng *ng)
 	      bh = end2 - end1;
           }
 
-	evas_object_move(ng->o_bg, bx, by);
+	_ngi_move(ng, ng->o_bg, bx, by);
 	evas_object_resize(ng->o_bg, bw, bh);
-	evas_object_move(ng->o_frame, bx, by);
+	_ngi_move(ng, ng->o_frame, bx, by);
 	evas_object_resize(ng->o_frame, bw, bh);
      }
 
@@ -1947,22 +1033,22 @@ _ngi_redraw(Ng *ng)
            switch (cfg->orient)
              {
               case E_GADCON_ORIENT_BOTTOM:
-                 evas_object_move(box->separator, pos, h + hide_step - size_spacing);
+                 _ngi_move(ng, box->separator, pos, h + hide_step - size_spacing);
                  evas_object_resize(box->separator, separator_width, size_spacing);
                  break;
 
               case E_GADCON_ORIENT_TOP:
-                 evas_object_move(box->separator, pos, -hide_step);
+                 _ngi_move(ng, box->separator, pos, -hide_step);
                  evas_object_resize(box->separator, separator_width, size_spacing);
                  break;
 
               case E_GADCON_ORIENT_LEFT:
-                 evas_object_move(box->separator, -hide_step, pos);
+                 _ngi_move(ng, box->separator, -hide_step, pos);
                  evas_object_resize(box->separator, size_spacing, separator_width);
                  break;
 
               case E_GADCON_ORIENT_RIGHT:
-                 evas_object_move(box->separator, w + hide_step - size_spacing, pos);
+                 _ngi_move(ng, box->separator, w + hide_step - size_spacing, pos);
                  evas_object_resize(box->separator, size_spacing, separator_width);
              }
            evas_object_show(box->separator);
@@ -1977,7 +1063,7 @@ _ngi_redraw(Ng *ng)
 	   double size;
 	   int off;
 
-	   if (it->scale == 0.0)
+	   if (!it->obj || it->scale == 0.0)
 	     continue;
 
 	   if (pos2 == 0)
@@ -2014,10 +1100,10 @@ _ngi_redraw(Ng *ng)
 		 break;
 	     }
 
-	   evas_object_move(it->obj,  bx, by);
+	   _ngi_move(ng, it->obj,  bx, by);
 	   evas_object_resize(it->obj, size, size);
 
-	   evas_object_move(it->over, bx, by);
+	   _ngi_move(ng, it->over, bx, by);
 	   evas_object_resize(it->over, size, size);
 	}
    }
@@ -2038,6 +1124,7 @@ ngi_bar_lock(Ng *ng, int display)
      {
 	ng->show_bar--;
      }
+   ngi_animate(ng);
 }
 
 void
@@ -2053,252 +1140,158 @@ ngi_freeze(Ng *ng)
 void
 ngi_thaw(Ng *ng)
 {
+   ng->size = ng->cfg->size;
    ngi_reposition(ng);
    ngi_input_extents_calc(ng);
    ngi_animate(ng);
 }
 
 static Eina_Bool
-_ngi_win_border_intersects(Ng *ng)
+_ngi_client_intersects(Ng *ng, E_Desk *desk)
 {
+   Eina_Rectangle r = _ngi_bar_geometry(ng, ng->size + ng->opt.bg_offset + ng->opt.edge_offset);
    Eina_List *l;
-   E_Border *bd;
-   E_Desk *desk;
-   int x = 0, y = 0, w = 0, h = 0, size;
+   E_Client *ec;
 
-   desk = e_desk_current_get(ng->zone);
-   size = ng->size + ng->opt.bg_offset + ng->opt.edge_offset;
-
-   switch (ng->cfg->orient)
+   EINA_LIST_FOREACH(e_comp->clients, l, ec)
      {
-      case E_GADCON_ORIENT_BOTTOM:
-	 x = ng->start;
-         if(ng->win->popup)
-           y = ng->win->popup->h - size;
-
-         if(ng->win->fake_iwin)
-           y = ng->win->h - size;
-
-	 w = ng->w;
-	 h = size;
-	 break;
-
-      case E_GADCON_ORIENT_TOP:
-	 x = ng->start;
-	 y = 0;
-	 w = ng->w;
-	 h = size;
-	 break;
-
-      case E_GADCON_ORIENT_LEFT:
-	 x = 0;
-	 y = ng->start;
-	 w = size;
-	 h = ng->w;
-	 break;
-
-      case E_GADCON_ORIENT_RIGHT:
-         if(ng->win->popup)
-           x = ng->win->popup->w - size;
-
-         if(ng->win->fake_iwin)
-           x = ng->win->w - size;
-
-	 y = ng->start;
-	 w = size;
-	 h = ng->w;
-	 break;
+        if (ec->zone != ng->zone || ec->iconic || !ec->visible ||
+            e_client_util_ignored_get(ec) || e_client_util_is_popup(ec) ||
+            e_object_is_del(E_OBJECT(ec)) || ec->netwm.type == E_WINDOW_TYPE_DESKTOP ||
+            !e_client_util_desk_visible(ec, desk))
+          continue;
+        if (E_INTERSECTS(r.x, r.y, r.w, r.h, ec->x, ec->y, ec->w, ec->h))
+          return EINA_TRUE;
      }
-
-   if(ng->win->popup)
-     {
-        x += ng->zone->x + ng->win->popup->x;
-        y += ng->zone->y + ng->win->popup->y;
-     }
-   else if(ng->win->fake_iwin)
-     {
-        x += ng->zone->x + ng->win->x;
-        y += ng->zone->y + ng->win->y;
-     }
-
-   EINA_LIST_FOREACH(e_border_client_list(), l, bd)
-     {
-	if (bd->delete_requested)
-	  continue;
-
-	if (bd->zone != ng->zone)
-	  continue;
-
-	if ((bd->desk != desk) && (!bd->sticky))
-	  continue;
-
-	if (bd->iconic)
-	  continue;
-
-	if (!bd->visible)
-	  continue;
-
-	if (E_INTERSECTS(x, y, w, h, bd->x, bd->y, bd->w, bd->h))
-	  return EINA_TRUE;
-     }
-
    return EINA_FALSE;
 }
 
 static void
-_ngi_win_autohide_check(Ng *ng, E_Desk *desk)
+_ngi_autohide_check(Ng *ng)
 {
-   int hide;
+   E_Desk *desk = e_desk_current_get(ng->zone);
+   Eina_Bool hide = EINA_FALSE;
 
-   if (desk->zone != ng->zone)
-     return;
-
-   if (ng->cfg->stacking == ENGAGE_BELOW_FULLSCREEN)
+   if (!desk) return;
+   switch (ng->cfg->autohide)
      {
-	hide = desk->fullscreen_borders;
-
-	if(ng->win->popup)
-          {
-             if (hide)
-               e_popup_hide(ng->win->popup);
-             else
-               e_popup_show(ng->win->popup);
-          }
+      case AUTOHIDE_NORMAL:
+        hide = EINA_TRUE;
+        break;
+      case AUTOHIDE_FULLSCREEN:
+        hide = ng->zone->fullscreen || desk->fullscreen_clients;
+        break;
+      case AUTOHIDE_OVERLAP:
+        hide = _ngi_client_intersects(ng, desk);
+        break;
+      case AUTOHIDE_NONE:
+        {
+           Eina_Rectangle r = _ngi_bar_geometry(ng, ng->size + ng->opt.edge_offset);
+           if (ng->obstacle)
+             e_zone_obstacle_modify(ng->obstacle, &r, !ng->horizontal);
+           else
+             ng->obstacle = e_zone_obstacle_add(ng->zone, NULL, &r, !ng->horizontal);
+        }
+        break;
      }
-
-   if (ng->cfg->autohide == AUTOHIDE_FULLSCREEN)
-     {
-	hide = desk->fullscreen_borders;
-
-	if (ng->hide != hide)
-	  ngi_animate(ng);
-
-	ng->hide = hide;
-     }
-   else if (ng->cfg->autohide == AUTOHIDE_OVERLAP)
-     {
-	hide = _ngi_win_border_intersects(ng);
-
-	if (ng->hide != hide)
-	  ngi_animate(ng);
-
-	ng->hide = hide;
-     }
+   if (ng->hide == hide) return;
+   ng->hide = hide;
+   ngi_animate(ng);
 }
 
 static Eina_Bool
-_ngi_win_cb_desk_show(void *data, int type EINA_UNUSED, void *event)
+_ngi_cb_autohide(void *data, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
-   E_Event_Desk_Show *ev = event;
-   Ng *ng = data;
-
-   _ngi_win_autohide_check(ng, ev->desk);
-
-   return EINA_TRUE;
+   _ngi_autohide_check(data);
+   return ECORE_CALLBACK_PASS_ON;
 }
 
-static Eina_Bool
-_ngi_win_cb_border_event(void *data, int type EINA_UNUSED, void *event)
-{
-   E_Event_Border_Property *ev = event;
-   Ng *ng = data;
-   E_Desk *desk;
-
-   desk = e_desk_current_get(ng->zone);
-
-   if ((ev->border->desk == desk) || (ev->border->sticky))
-     _ngi_win_autohide_check(ng, desk);
-
-   return EINA_TRUE;
-}
-
-/***************************************************************************/
-
-EAPI E_Module_Api e_modapi = { E_MODULE_API_VERSION, "engage" };
+E_API E_Module_Api e_modapi = { E_MODULE_API_VERSION, "Engage" };
 
 static Eina_Bool
-_ngi_init_timer_cb(void *data EINA_UNUSED)
+_ngi_init_idler(void *data EINA_UNUSED)
 {
    Eina_List *l;
    Config_Item *ci;
 
-   if (ecore_x_screen_is_composited(e_manager_current_get()->num))
-     ngi_config->use_composite = EINA_TRUE;
-
-   EINA_LIST_FOREACH (ngi_config->items, l, ci)
+   ngi_config->init_idler = NULL;
+   EINA_LIST_FOREACH(ngi_config->items, l, ci)
      ngi_new(ci);
-
-   initialized = 1;
 
    return ECORE_CALLBACK_CANCEL;
 }
 
-/* menu item callback(s) */
-/*
-static void
-_e_mod_run_cb(void *data EINA_UNUSED, E_Menu *m EINA_UNUSED, E_Menu_Item *mi EINA_UNUSED)
+void
+ngi_config_box_free(Config_Box *box)
 {
-   ngi_instances_config(e_util_zone_current_get(e_manager_current_get())->container, NULL);
-}
-*/
-/* menu item add hook */
-/*
-static void
-_e_mod_menu_add(void *data EINA_UNUSED, E_Menu *m)
-{
-   E_Menu_Item *mi;
-
-   mi = e_menu_item_new(m);
-   e_menu_item_label_set(mi, D_("Engage"));
-   e_util_menu_item_theme_icon_set(mi, "preferences-desktop-shelf");
-   e_menu_item_callback_set(mi, _e_mod_run_cb, NULL);
-}
-*/
-
-static void
-_ngi_config_free()
-{
-   Config_Item *ci;
-   Config_Box *cfg_box;
    Config_Gadcon *cg;
 
-   EINA_LIST_FREE(ngi_config->items, ci)
+   if (box->config_dialog) e_object_del(E_OBJECT(box->config_dialog));
+   eina_stringshare_del(box->launcher_app_dir);
+   EINA_LIST_FREE(box->gadcon_items, cg)
      {
-        EINA_LIST_FREE(ci->boxes, cfg_box)
-	  {
-	     if (cfg_box->type == launcher && cfg_box->launcher_app_dir)
-	       eina_stringshare_del(cfg_box->launcher_app_dir);
-
-	     if (cfg_box->type == gadcon)
-	       {
-		  EINA_LIST_FREE(cfg_box->gadcon_items, cg)
-		    eina_stringshare_del(cg->name);
-	       }
-	  }
-        free(ci);
+        eina_stringshare_del(cg->name);
+        free(cg);
      }
+   free(box);
+}
 
-   if (ngi_config->theme_path) free(ngi_config->theme_path);
+void
+ngi_config_item_free(Config_Item *ci)
+{
+   Config_Box *box;
+
+   if (ci->config_dialog) e_object_del(E_OBJECT(ci->config_dialog));
+   if (ci->ng) ngi_free(ci->ng);
+   EINA_LIST_FREE(ci->boxes, box)
+     ngi_config_box_free(box);
+   free(ci);
+}
+
+static void
+_ngi_config_free(void)
+{
+   Config_Item *ci;
+
+   EINA_LIST_FREE(ngi_config->items, ci)
+     ngi_config_item_free(ci);
+   free(ngi_config->theme_path);
    free(ngi_config);
    ngi_config = NULL;
 }
 
+static int
+_ngi_free_edge(int zone)
+{
+   const int edges[] = { E_GADCON_ORIENT_BOTTOM, E_GADCON_ORIENT_TOP,
+                         E_GADCON_ORIENT_LEFT, E_GADCON_ORIENT_RIGHT };
+   E_Config_Shelf *shelf;
+   Config_Item *ci;
+   Eina_List *l;
+
+   for (unsigned int i = 0; i < EINA_C_ARRAY_LENGTH(edges); i++)
+     {
+        EINA_LIST_FOREACH(e_config->shelves, l, shelf)
+          if (shelf->zone == zone && shelf->orient == edges[i]) break;
+        if (l) continue;
+        EINA_LIST_FOREACH(ngi_config->items, l, ci)
+          if (ci->zone == zone && ci->orient == edges[i]) break;
+        if (!l) return edges[i];
+     }
+   return E_GADCON_ORIENT_BOTTOM;
+}
+
 Config_Item *
-ngi_bar_config_new(int container_num, int zone_num)
+ngi_bar_config_new(int zone_num)
 {
    Config_Item *cfg;
    Config_Box *cfg_box;
-   char buf[4096];
-   char tmp[4096];
-   FILE *f;
-   char *app_dir = "default";
 
    cfg = E_NEW(Config_Item, 1);
    cfg->show_label = 1;
    cfg->show_background = 0;
-   cfg->container = container_num;
    cfg->zone = zone_num;
-   cfg->orient = E_GADCON_ORIENT_BOTTOM;
+   cfg->orient = _ngi_free_edge(zone_num);
    cfg->size = 36;
    cfg->autohide = AUTOHIDE_OVERLAP;
    cfg->autohide_show_urgent = 0;
@@ -2309,15 +1302,13 @@ ngi_bar_config_new(int container_num, int zone_num)
    cfg->zoomfactor = 2.5;
    cfg->alpha = 255;
    cfg->stacking = ENGAGE_BELOW_FULLSCREEN;
-   cfg->old_stacking = cfg->stacking;
    cfg->mouse_over_anim = 1;
    cfg->lock_deskswitch = 1;
-   cfg->ecomorph_features = 1;
    cfg->boxes = NULL;
 
    cfg_box = E_NEW(Config_Box, 1);
    cfg_box->type = launcher;
-   cfg_box->launcher_app_dir = eina_stringshare_add(app_dir);
+   cfg_box->launcher_app_dir = ngi_launcher_default_get();
    cfg_box->launcher_lock_dnd = 1;
    cfg->boxes = eina_list_append(cfg->boxes, cfg_box);
 
@@ -2331,45 +1322,25 @@ ngi_bar_config_new(int container_num, int zone_num)
    cfg_box->taskbar_group_apps = 1;
    cfg->boxes = eina_list_append(cfg->boxes, cfg_box);
 
-   snprintf(buf, sizeof(buf), "%s/applications/bar/%s",
-	    e_user_dir_get(), app_dir);
-
-   if (!ecore_file_exists(buf))
-     {
-	ecore_file_mkdir(buf);
-	snprintf(buf, sizeof(buf), "%s/applications/bar/%s/.order",
-		 e_user_dir_get(), app_dir);
-	f = fopen(buf, "w");
-	if (f)
-	  {
-	     snprintf(tmp, sizeof(tmp),
-		      "xterm.desktop\n"
-		      "firefox.desktop\n"
-		      "gimp.desktop\n");
-	     fwrite(tmp, sizeof(char), strlen(tmp), f);
-	     fclose(f);
-	  }
-     }
-
    ngi_config->items = eina_list_append(ngi_config->items, cfg);
 
    return cfg;
 }
 
-EAPI void *
+E_API void *
 e_modapi_init(E_Module *m)
 {
    char buf[PATH_MAX];
    ngi_config = NULL;
 
    engage_log = eina_log_domain_register("MOD:ENGAGE", EINA_COLOR_LIGHTBLUE);
-   eina_log_domain_level_set("MOD:ENGAGE", EINA_LOG_LEVEL_DBG);
    INF("Initialized Engage Module");
 
-   /* Location of message catalogs for localization */
+#ifdef ENGAGE_NLS
    snprintf(buf, sizeof(buf), "%s/locale", e_module_dir_get(m));
-   bindtextdomain(PACKAGE, buf);
-   bind_textdomain_codeset(PACKAGE, "UTF-8");
+   bindtextdomain("engage", buf);
+   bind_textdomain_codeset("engage", "UTF-8");
+#endif
 
    ngi_conf_gadcon_edd = E_CONFIG_DD_NEW("Ngi_Config_Gadcon", Config_Gadcon);
    E_CONFIG_VAL(ngi_conf_gadcon_edd, Config_Gadcon, name, STR);
@@ -2389,7 +1360,6 @@ e_modapi_init(E_Module *m)
    ngi_conf_item_edd = E_CONFIG_DD_NEW("Ngi_Config_Item", Config_Item);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, show_label, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, show_background, INT);
-   E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, container, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, zone, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, orient, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, size, INT);
@@ -2402,10 +1372,8 @@ e_modapi_init(E_Module *m)
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, hide_below_windows, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, alpha, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, stacking, INT);
-   E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, old_stacking, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, mouse_over_anim, INT);
    E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, lock_deskswitch, INT);
-   E_CONFIG_VAL(ngi_conf_item_edd, Config_Item, ecomorph_features, INT);
    E_CONFIG_LIST(ngi_conf_item_edd, Config_Item, boxes, ngi_conf_box_edd);
 
    ngi_conf_edd = E_CONFIG_DD_NEW("Ngi_Config", Config);
@@ -2422,82 +1390,42 @@ e_modapi_init(E_Module *m)
    if (!ngi_config)
      {
 	ngi_config = E_NEW(Config, 1);
-	ngi_config->version = (MOD_CONFIG_FILE_EPOCH << 16);
+	ngi_config->version = MOD_CONFIG_FILE_VERSION;
 
-	ngi_bar_config_new(0, 0);
+        E_Zone *zone = e_zone_current_get();
+        ngi_bar_config_new(zone ? zone->num : 0);
      }
 
-   ngi_config->cfd = NULL;
    ngi_config->module = m;
 
    snprintf(buf, sizeof(buf), "%s/engage.edj", e_module_dir_get(m));
    ngi_config->theme_path = strdup(buf);
 
-   snprintf(buf, sizeof(buf), "%s/applications/bar/", e_user_dir_get());
-   if (!ecore_file_mkdir(buf) && !ecore_file_is_dir(buf))
-     {
-        e_error_message_show("Error creating directory:\n %s\n",buf);
-        return m;
-     }
-
+   e_configure_registry_category_add("applications", 20, D_("Apps"), NULL, "preferences-applications");
    e_configure_registry_item_add("applications/engage", 40,
                                  D_("Engage"), NULL,
                                  "preferences-desktop-shelf",
                                  ngi_configure_one);
 
-   ngi_config->handlers = eina_list_append
-     (ngi_config->handlers, ecore_event_handler_add
-      (E_EVENT_CONTAINER_RESIZE, _ngi_cb_container_resize, NULL));
+   e_configure_registry_item_add("extensions/engage", 40, D_("Engage Instances"),
+                                 NULL, "preferences-desktop-shelf", ngi_instances_config);
+   E_LIST_HANDLER_APPEND(ngi_config->handlers, E_EVENT_ZONE_ADD, _ngi_cb_zone_change, NULL);
+   E_LIST_HANDLER_APPEND(ngi_config->handlers, E_EVENT_ZONE_DEL, _ngi_cb_zone_change, NULL);
+   E_LIST_HANDLER_APPEND(ngi_config->handlers, E_EVENT_ZONE_MOVE_RESIZE, _ngi_cb_zone_change, NULL);
 
-   ngi_taskbar_init();
    ngi_gadcon_init();
-
-   e_module_delayed_set(m, 1);
-
-   ecore_idler_add(_ngi_init_timer_cb, NULL);
-
-   /* _ngi_init_timer_cb(NULL); */
-
-   /* maug = e_int_menus_menu_augmentation_add
-    *   ("config/1", _e_mod_menu_add, NULL, NULL, NULL); */
-
+   ngi_config->init_idler = ecore_idler_add(_ngi_init_idler, NULL);
    return m;
 }
 
-EAPI int
+E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
-   Ecore_Event_Handler *h;
-   Ng *ng;
-   Eina_List *l, *ll;
-
-   
-   if (maug)
-     {
-        e_int_menus_menu_augmentation_del("config/1", maug);
-        maug = NULL;
-     }
-
-   ngi_gadcon_shutdown();
-
-   EINA_LIST_FOREACH_SAFE(ngi_config->instances, l, ll, ng)
-     {
-	if (ng->cfg->config_dialog)
-	  e_object_del(E_OBJECT(ng->cfg->config_dialog));
-
-        if (ng->composite_timer)
-          ecore_timer_del(ng->composite_timer);
-        
-        if (ng->force_timer)
-          ecore_timer_del(ng->force_timer); 
-
-	ngi_free(ng);
-     }
-
-   EINA_LIST_FREE(ngi_config->handlers, h)
-     ecore_event_handler_del(h);
-
+   if (ngi_config->init_idler) ecore_idler_del(ngi_config->init_idler);
+   E_FREE_LIST(ngi_config->handlers, ecore_event_handler_del);
+   if (ngi_config->cfd) e_object_del(E_OBJECT(ngi_config->cfd));
    _ngi_config_free();
+   ngi_gadcon_shutdown();
 
    E_CONFIG_DD_FREE(ngi_conf_gadcon_edd);
    E_CONFIG_DD_FREE(ngi_conf_box_edd);
@@ -2505,11 +1433,14 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    E_CONFIG_DD_FREE(ngi_conf_edd);
 
    e_configure_registry_item_del("applications/engage");
+   e_configure_registry_category_del("applications");
+   e_configure_registry_item_del("extensions/engage");
+   eina_log_domain_unregister(engage_log);
 
    return 1;
 }
 
-EAPI int
+E_API int
 e_modapi_save(E_Module *m EINA_UNUSED)
 {
    e_config_domain_save("module.engage", ngi_conf_edd, ngi_config);

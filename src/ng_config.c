@@ -10,7 +10,6 @@ struct _E_Config_Dialog_Data
    int              autohide;
    int              autohide_show_urgent;
    int              lock_deskswitch;
-   int              ecomorph_features;
 
    double           hide_timeout;
    double           zoom_duration;
@@ -22,15 +21,12 @@ struct _E_Config_Dialog_Data
    int              stacking;
    int              mouse_over_anim;
 
-   Eina_List       *boxes;
-
    Evas_Object     *ilist;
 
    Evas_Object     *tlist_box;
    Config_Box      *cfg_box;
    Config_Item     *cfg;
-   E_Config_Dialog *cfd;
-
+   E_Object        *prompt;
    const char      *app_dir;
 };
 
@@ -57,55 +53,14 @@ static void             _cb_box_down(void *data, void *data2);
 static void             _load_box_tlist(E_Config_Dialog_Data *cfdata);
 
 
-EAPI E_Config_Dialog *
-ngi_configure_one(E_Container *con EINA_UNUSED, const char *params EINA_UNUSED)
+E_Config_Dialog *
+ngi_configure_one(Evas_Object *parent, const char *params)
 {
-   E_Config_Dialog *cfd;
-   E_Config_Dialog_View *v;
-   Eina_List *l;
-   char buf[4096];
-   char path[128];
-   Config_Item *ci;
-   Config_Item *ci2;
-   int i = 0;
+   Config_Item *ci = eina_list_data_get(ngi_config->items);
 
-   ci = eina_list_nth(ngi_config->items, 0);
-   
-
-   if (!ci->ng)
-     return NULL;
-   
-   if (ci->config_dialog)
-      return NULL;
-
-   EINA_LIST_FOREACH(ngi_config->items, l, ci2)
-   if (ci == ci2)
-      break;
-   else i++;
-
-   snprintf(path, sizeof(path), "applications/engage::%d", i);
-   if (e_config_dialog_find("E", path))
-      return NULL;
-
-   v = E_NEW(E_Config_Dialog_View, 1);
-
-   /* Dialog Methods */
-   v->create_cfdata = _create_data;
-   v->free_cfdata = _free_data;
-   v->basic.apply_cfdata = _basic_apply_data;
-   v->basic.create_widgets = _basic_create_widgets;
-   v->advanced.apply_cfdata = NULL;
-   v->advanced.create_widgets = NULL;
-
-   /* Create The Dialog */
-   snprintf(buf, sizeof(buf), "%s/e-module-ng.edj", e_module_dir_get(ngi_config->module));
-   cfd = e_config_dialog_new(e_container_current_get(e_manager_current_get()),
-                             D_("Engage Configuration"),
-                             "E", path, buf, 0, v, ci);
-
-   ci->config_dialog = cfd;
-   ngi_bar_lock(ci->ng, 1);
-   return cfd;
+   if (!ci || !ci->ng || params) return ngi_instances_config(parent, params);
+   ngi_configure_module(ci);
+   return ci->config_dialog;
 }
 
 void
@@ -146,7 +101,7 @@ ngi_configure_module(Config_Item *ci)
 
    /* Create The Dialog */
    snprintf(buf, sizeof(buf), "%s/e-module-ng.edj", e_module_dir_get(ngi_config->module));
-   cfd = e_config_dialog_new(e_container_current_get(e_manager_current_get()),
+   cfd = e_config_dialog_new(NULL,
                              D_("Engage Configuration"),
                              "E", path, buf, 0, v, ci);
 
@@ -173,11 +128,10 @@ _fill_data(Config_Item *ci, E_Config_Dialog_Data *cfdata)
    C(stacking);
    C(mouse_over_anim);
    C(lock_deskswitch);
-   C(ecomorph_features);
 #undef C
 
    cfdata->cfg = ci;
-   cfdata->cfd = ci->config_dialog;
+
 
    cfdata->ilist = NULL;
    cfdata->tlist_box = NULL;
@@ -212,7 +166,7 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
    E_Radio_Group *rg;
    Evas_Object *ol, *of, *ob, *ot, *otb;
 
-   otb = e_widget_toolbook_add(evas, 0, 0); 
+   otb = e_widget_toolbook_add(evas, 16 * e_scale, 16 * e_scale);
    
    /* _______ first column __________________________________________________*/
    ol = e_widget_list_add(evas, 0, 0); 
@@ -233,7 +187,7 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
 
    ob = e_widget_label_add (evas, D_("Background Opacity:"));
    e_widget_framelist_object_append (of, ob);
-   ob = e_widget_slider_add (evas, 1, 0, D_("%1.0f \%"), 0, 255,
+   ob = e_widget_slider_add (evas, 1, 0, D_("%1.0f %%"), 0, 255,
                              1.0, 0, NULL, &(cfdata->alpha), 100);
    e_widget_on_change_hook_set(ob, _cb_slider_change, cfdata);
    e_widget_framelist_object_append (of, ob);
@@ -272,7 +226,9 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
     * e_widget_frametable_object_append(of, ob, 1, 2, 1, 1, 1, 1, 1, 0); */
 
    e_widget_list_object_append(ol, of, 1, 0, 0.0); 
-   e_widget_toolbook_page_append(otb, NULL, D_("Appearance"), ol, 1, 1, 1, 1, 0.5, 0.5); 
+   ob = e_icon_add(evas);
+   e_util_icon_theme_set(ob, "shelf");
+   e_widget_toolbook_page_append(otb, ob, D_("Appearance"), ol, 1, 1, 1, 1, 0.5, 0.5);
 
    
    of = e_widget_framelist_add(evas, D_("Zoom"), 0);
@@ -294,7 +250,9 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
                              0.01, 0, &(cfdata->zoom_duration), NULL, 100);
    e_widget_on_change_hook_set(ob, _cb_slider_change, cfdata);
    e_widget_framelist_object_append (of, ob);
-   e_widget_toolbook_page_append(otb, NULL, D_("Zoom"), of, 1, 0, 1, 0, 0.5, 0.0); 
+   ob = e_icon_add(evas);
+   e_util_icon_theme_set(ob, "zoom-in");
+   e_widget_toolbook_page_append(otb, ob, D_("Zoom"), of, 1, 0, 1, 0, 0.5, 0.0);
 
 
    of = e_widget_frametable_add(evas, D_("Bar Items"), 0);
@@ -304,7 +262,7 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
    e_widget_size_min_set(ol, 300, 80);
    e_widget_frametable_object_append(of, ol, 0, 0, 1, 1, 1, 1, 1, 1);
 
-   ot = e_widget_table_add(evas, 0);
+   ot = e_widget_table_add(e_win_evas_win_get(evas), 0);
    ob = e_widget_button_add(evas, D_("Delete"), "widget/del", _cb_box_del, cfdata, NULL);
    e_widget_table_object_append(ot, ob, 0, 1, 1, 1, 1, 1, 1, 0);
    ob = e_widget_button_add(evas, D_("Configure"), "widget/config", _cb_box_config, cfdata, NULL);
@@ -315,7 +273,7 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
    e_widget_table_object_append(ot, ob, 1, 1, 1, 1, 1, 1, 1, 0);
    e_widget_frametable_object_append(of, ot, 0, 1, 1, 1, 1, 1, 1, 0);
 
-   ot = e_widget_table_add(evas, 0);
+   ot = e_widget_table_add(e_win_evas_win_get(evas), 0);
    ob = e_widget_label_add(evas, D_("Add"));
    e_widget_table_object_append(ot, ob, 0, 0, 1, 1, 1, 1, 1, 0);
    ob = e_widget_button_add(evas, D_("Taskbar"), "widget/add", _cb_box_add_taskbar, cfdata, NULL);
@@ -325,7 +283,9 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
    ob = e_widget_button_add(evas, D_("Gadcon"), "widget/add", _cb_box_add_gadcon, cfdata, NULL);
    e_widget_table_object_append(ot, ob, 0, 2, 1, 1, 1, 1, 1, 0);
    e_widget_frametable_object_append(of, ot, 0, 2, 1, 1, 1, 1, 1, 0);
-   e_widget_toolbook_page_append(otb, NULL, D_("Bar Items"), of, 1, 1, 1, 1, 0.5, 0.5); 
+   ob = e_icon_add(evas);
+   e_util_icon_theme_set(ob, "list-icons");
+   e_widget_toolbook_page_append(otb, ob, D_("Bar Items"), of, 1, 1, 1, 1, 0.5, 0.5);
 
 
    of = e_widget_framelist_add(evas, D_("Auto Hide"), 0);
@@ -347,7 +307,9 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
 
    ob = e_widget_check_add(evas, D_("Show Bar when Urgent"), &(cfdata->autohide_show_urgent));
    e_widget_framelist_object_append(of, ob);
-   e_widget_toolbook_page_append(otb, NULL, D_("Auto Hide"), of, 1, 0, 1, 0, 0.5, 0.0); 
+   ob = e_icon_add(evas);
+   e_util_icon_theme_set(ob, "view-hidden-files");
+   e_widget_toolbook_page_append(otb, ob, D_("Auto Hide"), of, 1, 0, 1, 0, 0.5, 0.0);
 
    
    /* e_widget_toolbook_page_append(otb, NULL, D_("Orientation"), of, 1, 1, 1, 0, 0.5, 0.0); */
@@ -364,13 +326,13 @@ _basic_create_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dia
    e_widget_list_object_append(ol, of, 1, 0, 0.0); 
    
    of = e_widget_framelist_add(evas, D_("Other"), 0);
-   ob = e_widget_check_add(evas, D_("Ecomorph Features"), &(cfdata->ecomorph_features));
-   e_widget_framelist_object_append(of, ob);
    ob = e_widget_check_add(evas, D_("Show Icon Label"), &(cfdata->show_label));
    e_widget_framelist_object_append(of, ob);
    e_widget_list_object_append(ol, of, 1, 0, 0.0);
    
-   e_widget_toolbook_page_append(otb, NULL, D_("Other"), ol, 1, 0, 1, 0, 0.5, 0.0);
+   ob = e_icon_add(evas);
+   e_util_icon_theme_set(ob, "tools");
+   e_widget_toolbook_page_append(otb, ob, D_("Other"), ol, 1, 0, 1, 0, 0.5, 0.0);
 
    e_widget_toolbook_page_show(otb, 0); 
 
@@ -396,45 +358,20 @@ _basic_apply_data(E_Config_Dialog *cfd, E_Config_Dialog_Data *cfdata)
    ci->mouse_over_anim = cfdata->mouse_over_anim;
    ci->autohide = cfdata->hide_mode;
    ci->lock_deskswitch = cfdata->lock_deskswitch;
-   ci->ecomorph_features = cfdata->ecomorph_features;
    ci->show_background = cfdata->show_background;
    ci->show_label = cfdata->show_label;
    ci->stacking = cfdata->stacking;
    ci->autohide_show_urgent = cfdata->autohide_show_urgent;
    
-   if (ci->show_label)
-     evas_object_show(ng->o_label);
-   else
-     evas_object_hide(ng->o_label);
-
-   if (ci->show_background)
-     evas_object_show(ng->bg_clip);
-   else
-     evas_object_hide(ng->bg_clip);
-
-   if (ci->orient != cfdata->orient)
+   ci->orient = cfdata->orient;
+   /* Layers, edge-specific theme groups and autohide event subscriptions
+    * belong to the instance. Recreate them together on Apply. */
+   if (ng)
      {
-        ci->orient = cfdata->orient;
-	ngi_free(ng);
-	ngi_new(ci);
+        ngi_free(ng);
+        ngi_new(ci);
      }
-   else
-     {
-        if (ci->autohide == AUTOHIDE_NORMAL)
-          ng->hide = EINA_TRUE;
-        if (ng->es)
-          {
-             ng->es->cfg->autohide = ng->cfg->autohide;
-             ng->es->cfg->overlap = (ng->cfg->autohide == AUTOHIDE_OVERLAP);
-          }
-	ng->hide_step = 0;
-	ng->hide_state = show;
-	ngi_reposition(ng);
-	ngi_input_extents_calc(ng);
-	ngi_thaw(ng);
-     }
-
-   e_config_domain_save("module.ng", ngi_conf_edd, ngi_config);
+   e_config_save_queue();
 
    return 1;
 }
@@ -442,42 +379,11 @@ _basic_apply_data(E_Config_Dialog *cfd, E_Config_Dialog_Data *cfdata)
 static void
 _update_boxes(Ng *ng)
 {
-   Eina_List *l;
-   Ngi_Box *box;
-   Config_Box *cfg_box;
+   Config_Item *ci = ng->cfg;
 
-   while(ng->boxes)
-     {
-        box = ng->boxes->data;
-        if (box->cfg->type == taskbar)
-           ngi_taskbar_remove(box);
-        else if (box->cfg->type == launcher)
-           ngi_launcher_remove(box);
-        else if (box->cfg->type == gadcon)
-           ngi_gadcon_remove(box);
-     }
-
-   ngi_freeze(ng);
-
-   EINA_LIST_FOREACH (ng->cfg->boxes, l, cfg_box)
-   {
-      switch (cfg_box->type)
-        {
-         case launcher:
-            ngi_launcher_new(ng, cfg_box);
-            break;
-
-         case taskbar:
-            ngi_taskbar_new(ng, cfg_box);
-            break;
-
-         case gadcon:
-            ngi_gadcon_new(ng, cfg_box);
-            break;
-        } /* switch */
-   }
-
-   ngi_thaw(ng);
+   ngi_free(ng);
+   ngi_new(ci);
+   e_config_save_queue();
 }
 
 /***************************************************************************************/
@@ -491,7 +397,6 @@ _cb_box_add_taskbar(void *data, void *data2 EINA_UNUSED)
    cfg_box = E_NEW(Config_Box, 1);
    cfg_box->type = taskbar;
    cfg_box->taskbar_adv_bordermenu = 0;
-   cfg_box->taskbar_skip_dialogs = 0;
    cfg_box->taskbar_skip_dialogs = 1;
    cfg_box->taskbar_show_iconified = 1;
    cfg_box->taskbar_show_desktop = 0;
@@ -511,7 +416,7 @@ _cb_box_add_launcher(void *data, void *data2 EINA_UNUSED)
 
    cfg_box = E_NEW(Config_Box, 1);
    cfg_box->type = launcher;
-   cfg_box->launcher_app_dir = eina_stringshare_add("default");
+   cfg_box->launcher_app_dir = ngi_launcher_default_get();
    cfdata->cfg->boxes = eina_list_append(cfdata->cfg->boxes, cfg_box);
 
    _update_boxes(cfdata->cfg->ng);
@@ -553,6 +458,7 @@ _cb_box_del(void *data, void *data2 EINA_UNUSED)
 
    cfdata->cfg->boxes = eina_list_remove(boxes, cfg_box);
 
+   if (cfg_box->config_dialog) e_object_del(E_OBJECT(cfg_box->config_dialog));
    switch(cfg_box->type)
      {
       case launcher:
@@ -567,7 +473,9 @@ _cb_box_del(void *data, void *data2 EINA_UNUSED)
          ngi_gadcon_remove(cfg_box->box);
      } /* switch */
 
+   ngi_config_box_free(cfg_box);
    ngi_thaw(cfdata->cfg->ng);
+   e_config_save_queue();
 
    _load_box_tlist(cfdata);
 }
@@ -590,7 +498,7 @@ _basic_create_box_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config
         e_widget_size_min_set(ol, 140, 140);
         e_widget_frametable_object_append(of, ol, 0, 0, 1, 2, 1, 1, 1, 1);
 
-        ot = e_widget_table_add(evas, 0);
+        ot = e_widget_table_add(e_win_evas_win_get(evas), 0);
         ob = e_widget_button_add(evas, D_("Add"), "widget/add", _cb_add, cfdata, NULL);
         e_widget_table_object_append(ot, ob, 0, 0, 1, 1, 1, 1, 1, 0);
         ob = e_widget_button_add(evas, D_("Delete"), "widget/del", _cb_del, cfdata, NULL);
@@ -641,69 +549,41 @@ _basic_create_box_widgets(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config
 static int
 _basic_apply_box_data(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
 {
-   eina_stringshare_replace(&cfdata->cfg_box->launcher_app_dir, cfdata->app_dir);
+   if (cfdata->cfg_box->type == launcher && cfdata->app_dir)
+     eina_stringshare_replace(&cfdata->cfg_box->launcher_app_dir, cfdata->app_dir);
 
-   _update_boxes(cfdata->cfg->ng);
+   if (cfdata->cfg->ng) _update_boxes(cfdata->cfg->ng);
    return 1;
-}
-
-/* urgh */
-static void *
-_create_box_data(E_Config_Dialog *cfd)
-{
-   return cfd->data;
 }
 
 static void
 _free_box_data(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
 {
+   cfdata->cfg_box->config_dialog = NULL;
+   if (cfdata->prompt) e_object_del(cfdata->prompt);
    eina_stringshare_del(cfdata->app_dir);
+   free(cfdata);
 }
 
 static void
 _cb_box_config(void *data, void *data2 EINA_UNUSED)
 {
-   E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
-
-   E_Config_Dialog_View *v;
-   char buf[4096];
-
+   E_Config_Dialog_Data *cfdata = data;
    int selected = e_widget_ilist_selected_get(cfdata->ilist);
+   Config_Box *cfg;
 
-   if (selected < 0)
-      return;
+   if (selected < 0) return;
+   cfg = eina_list_nth(cfdata->cfg->boxes, selected);
+   if (!cfg || !cfg->box) return;
 
-   Eina_List *boxes = cfdata->cfg->boxes;
-
-   cfdata->cfg_box = eina_list_nth(boxes, selected);
-
-   if (!cfdata->cfg_box)
-      return;
-
-   if (cfdata->cfg_box->type == gadcon)
-     {
-        ngi_gadcon_config(cfdata->cfg_box->box);
-     }
+   if (cfg->type == gadcon)
+     ngi_gadcon_config(cfg->box);
    else
-     {
-        v = E_NEW(E_Config_Dialog_View, 1);
-
-        v->create_cfdata = _create_box_data;
-        v->free_cfdata = _free_box_data;
-        v->basic.apply_cfdata = _basic_apply_box_data;
-        v->basic.create_widgets = _basic_create_box_widgets;
-        v->advanced.apply_cfdata = NULL;
-        v->advanced.create_widgets = NULL;
-
-        snprintf(buf, sizeof(buf), "%s/e-module-ng.edj", e_module_dir_get(ngi_config->module));
-        e_config_dialog_new(e_container_current_get(e_manager_current_get()),
-                            D_("Engage Bar Configuration"),
-                            "e", "_e_mod_ngi_config_dialog_add_box", buf, 0, v, cfdata);
-     }
+     ngi_configure_box(cfg->box);
 }
 
 static void *
-_create_data2(E_Config_Dialog *cfd)
+_create_box_data(E_Config_Dialog *cfd)
 {
    E_Config_Dialog_Data *cfdata;
    Config_Item *ci;
@@ -725,17 +605,18 @@ ngi_configure_box(Ngi_Box *box)
    E_Config_Dialog_View *v;
    char buf[4096];
 
+   if (box->cfg->config_dialog) return;
    v = E_NEW(E_Config_Dialog_View, 1);
 
-   v->create_cfdata = _create_data2;
-   v->free_cfdata = _free_data;
+   v->create_cfdata = _create_box_data;
+   v->free_cfdata = _free_box_data;
    v->basic.apply_cfdata = _basic_apply_box_data;
    v->basic.create_widgets = _basic_create_box_widgets;
    v->advanced.apply_cfdata = NULL;
    v->advanced.create_widgets = NULL;
 
    snprintf(buf, sizeof(buf), "%s/e-module-ng.edj", e_module_dir_get(ngi_config->module));
-   e_config_dialog_new(e_container_current_get(e_manager_current_get()),
+   box->cfg->config_dialog = e_config_dialog_new(NULL,
                        D_("Engage Bar Configuration"),
                        "e", "_e_mod_ngi_config_dialog_add_box", buf, 0, v, box);
 }
@@ -758,8 +639,8 @@ _cb_box_up(void *data, void *data2 EINA_UNUSED)
 
    Config_Box *cfg_box = l->data;
 
-   boxes = eina_list_remove(boxes, cfg_box);
-   cfdata->cfg->boxes = eina_list_prepend_relative(boxes, cfg_box, l->prev->data);
+   l->data = l->prev->data;
+   l->prev->data = cfg_box;
 
    _update_boxes(cfdata->cfg->ng);
 
@@ -786,8 +667,8 @@ _cb_box_down(void *data, void *data2 EINA_UNUSED)
 
    Config_Box *cfg_box = l->data;
 
-   boxes = eina_list_remove(boxes, cfg_box);
-   cfdata->cfg->boxes = eina_list_append_relative(boxes, cfg_box, l->next->data);
+   l->data = l->next->data;
+   l->next->data = cfg_box;
 
    _update_boxes(cfdata->cfg->ng);
 
@@ -806,7 +687,6 @@ _load_box_tlist(E_Config_Dialog_Data *cfdata)
    int cnt = 1;
    Eina_List *l;
    Config_Box *cfg_box;
-   char *blub;
 
    for(l = cfdata->cfg->boxes; l; l = l->next)
      {
@@ -815,21 +695,18 @@ _load_box_tlist(E_Config_Dialog_Data *cfdata)
           {
            case launcher:
               snprintf(buf, sizeof(buf), "%i Launcher", cnt);
-              blub = strdup(buf);
 
-              e_widget_ilist_append(cfdata->ilist, NULL, blub, NULL, cfg_box, blub);
+              e_widget_ilist_append(cfdata->ilist, NULL, buf, NULL, cfg_box, buf);
               break;
 
            case taskbar:
               snprintf(buf, sizeof(buf), "%i Taskbar", cnt);
-              blub = strdup(buf);
-              e_widget_ilist_append(cfdata->ilist, NULL, blub, NULL, cfg_box, blub);
+              e_widget_ilist_append(cfdata->ilist, NULL, buf, NULL, cfg_box, buf);
               break;
 
            case gadcon:
               snprintf(buf, sizeof(buf), "%i Gadcon", cnt);
-              blub = strdup(buf);
-              e_widget_ilist_append(cfdata->ilist, NULL, blub, NULL, cfg_box, blub);
+              e_widget_ilist_append(cfdata->ilist, NULL, buf, NULL, cfg_box, buf);
               break;
           } /* switch */
         cnt++;
@@ -838,12 +715,21 @@ _load_box_tlist(E_Config_Dialog_Data *cfdata)
 }
 
 static void
+_prompt_del(void *data, void *obj EINA_UNUSED)
+{
+   E_Config_Dialog_Data *cfdata = data;
+   cfdata->prompt = NULL;
+}
+
+static void
 _cb_add(void *data, void *data2 EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
-   e_entry_dialog_show(D_("Create new source"), "enlightenment/e",
+   if (cfdata->prompt) return;
+   cfdata->prompt = E_OBJECT(e_entry_dialog_show(NULL, D_("Create new source"), "enlightenment/e",
                        D_("Enter a name for this new Application Launcher:"), "", NULL, NULL,
-                       _cb_entry_ok, NULL, cfdata);
+                       _cb_entry_ok, NULL, cfdata));
+   if (cfdata->prompt) e_object_delfn_add(cfdata->prompt, _prompt_del, cfdata);
 }
 
 static void
@@ -851,13 +737,16 @@ _cb_del(void *data, void *data2 EINA_UNUSED)
 {
    char buf[4096];
    E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
+   if (cfdata->prompt || !cfdata->app_dir || !cfdata->app_dir[0] ||
+       cfdata->app_dir[0] == '.' || strchr(cfdata->app_dir, '/')) return;
    snprintf(buf, sizeof(buf), D_("You requested to delete \"%s\".<br><br>"
                                  "Are you sure you want to delete this source?"),
             cfdata->app_dir);
 
-   e_confirm_dialog_show(D_("Are you sure you want to delete this source?"),
+   cfdata->prompt = E_OBJECT(e_confirm_dialog_show(D_("Are you sure you want to delete this source?"),
                          "enlightenment/exit", buf, NULL, NULL,
-                         _cb_confirm_dialog_yes, NULL, cfdata, NULL, NULL, NULL);
+                         _cb_confirm_dialog_yes, NULL, cfdata, NULL, NULL, NULL));
+   if (cfdata->prompt) e_object_delfn_add(cfdata->prompt, _prompt_del, cfdata);
 }
 
 static void
@@ -865,11 +754,12 @@ _cb_config(void *data, void *data2 EINA_UNUSED)
 {
    char path[4096];
    E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
+   if (!cfdata->app_dir) return;
    snprintf(path, sizeof(path), "%s/applications/bar/%s/.order",
             e_user_dir_get(), cfdata->app_dir);
 
    e_configure_registry_call("internal/ibar_other",
-                             e_container_current_get(e_manager_current_get()),
+                             NULL,
                              path);
 }
 
@@ -880,6 +770,7 @@ _cb_entry_ok(void *data, char *text)
    char tmp[4096];
    FILE *f;
 
+   if (!text || !text[0] || text[0] == '.' || strchr(text, '/')) return;
    snprintf(buf, sizeof(buf), "%s/applications/bar/%s",
             e_user_dir_get(), text);
 
@@ -911,10 +802,12 @@ _cb_confirm_dialog_yes(void *data)
    E_Config_Dialog_Data *cfdata = (E_Config_Dialog_Data *)data;
    char buf[4096];
 
+   if (!cfdata->app_dir || !cfdata->app_dir[0] ||
+       cfdata->app_dir[0] == '.' || strchr(cfdata->app_dir, '/')) return;
    snprintf(buf, sizeof(buf), "%s/applications/bar/%s", e_user_dir_get(), cfdata->app_dir);
 
    if (ecore_file_is_dir(buf))
-      ecore_file_recursive_rm(buf);
+     ecore_file_recursive_rm(buf);
 
    _load_ilist(cfdata);
 }
@@ -947,6 +840,7 @@ _load_ilist(E_Config_Dialog_Data *cfdata)
         }
    }
 
+   E_FREE_LIST(dirs, free);
    e_widget_ilist_go(cfdata->tlist_box);
    if (selnum >= 0)
       e_widget_ilist_selected_set(cfdata->tlist_box, selnum);
@@ -971,7 +865,6 @@ _cb_slider_change(void *data, Evas_Object *obj EINA_UNUSED)
    a = ng->cfg->alpha;
    evas_object_color_set(ng->bg_clip, a, a, a, a);
    
-   ngi_win_position_calc(ng->win);
    ngi_thaw(ng);
 }
 

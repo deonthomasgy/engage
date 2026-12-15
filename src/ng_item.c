@@ -56,7 +56,12 @@ ngi_item_init_defaults(Ngi_Item *it)
      }
 
 
-   evas_object_layer_set(it->over, 9999);
+   evas_object_layer_set(it->obj, ng->layer);
+   evas_object_layer_set(it->over, ng->layer);
+   evas_object_clip_set(it->obj, ng->clip);
+   evas_object_clip_set(it->over, ng->clip);
+   evas_object_pass_events_set(it->obj, it->box->cfg->type != gadcon);
+   evas_object_pass_events_set(it->over, EINA_TRUE);
    evas_object_show(it->over);
    evas_object_show(it->obj);
 }
@@ -69,6 +74,7 @@ ngi_item_show(Ngi_Item *it, int instant)
    evas_object_show(it->obj);
    evas_object_show(it->over);
    
+   it->delete_me = 0;
    ngi_item_signal_emit(it, "e,state,item,show");
 
    if (eina_list_data_find(ng->items_remove, it))
@@ -111,7 +117,10 @@ ngi_item_remove(Ngi_Item *it)
      ng->items_remove = eina_list_append(ng->items_remove, it);
 
    if (it == ng->item_active)
-      ng->item_active = NULL;
+     {
+        ng->item_active = NULL;
+        evas_object_hide(ng->o_label);
+     }
 
    if (it == ng->item_drag)
       ng->item_drag = NULL;
@@ -125,7 +134,10 @@ ngi_item_free(Ngi_Item *it)
    Ng *ng = it->box->ng;
 
    if (it == ng->item_active)
-     ng->item_active = NULL;
+     {
+        ng->item_active = NULL;
+        evas_object_hide(ng->o_label);
+     }
 
    if (it == ng->item_drag)
      ng->item_drag = NULL;
@@ -138,6 +150,8 @@ ngi_item_free(Ngi_Item *it)
 
    it->box->items = eina_list_remove(it->box->items, it);
 
+   if (it->cb_free) it->cb_free(it);
+
    if (it->obj)
      evas_object_del(it->obj);
 
@@ -147,19 +161,15 @@ ngi_item_free(Ngi_Item *it)
    if (it->label)
      eina_stringshare_del(it->label);
 
-   if (it->cb_free) it->cb_free(it);
+   free(it);
 }
 
 void
 ngi_item_label_set(Ngi_Item *it, const char *label)
 {
-   if (it->label)
-     eina_stringshare_del(it->label); 
-
-   if (label)
-     it->label = eina_stringshare_add(label);
-   else
-     it->label = NULL;
+   eina_stringshare_replace(&it->label, label);
+   if (it == it->box->ng->item_active)
+     edje_object_part_text_set(it->box->ng->o_label, "e.text.label", label);
 }
 
 void
@@ -178,11 +188,9 @@ ngi_item_mouse_in(Ngi_Item *it)
 
    ngi_item_signal_emit(it,"e,state,mouse,in");
 
-   if (it->box->ng->cfg->mouse_over_anim && !it->box->ng->cfg->shaped_set)
+   if (it->box->ng->cfg->mouse_over_anim)
      ngi_item_signal_emit(it,"e,state,animate,in");
 
-   if (it->cb_mouse_in)
-     it->cb_mouse_in(it);
 }
 
 void
@@ -192,15 +200,13 @@ ngi_item_mouse_out(Ngi_Item *it)
 
    ngi_item_signal_emit(it,"e,state,mouse,out");
 
-   if (it->box->ng->cfg->mouse_over_anim && !it->box->ng->cfg->shaped_set)
+   if (it->box->ng->cfg->mouse_over_anim)
      ngi_item_signal_emit(it,"e,state,animate,out");
 
-   if (it->cb_mouse_out)
-     it->cb_mouse_out(it);
 }
 
 void
-ngi_item_mouse_down(Ngi_Item *it, Ecore_Event_Mouse_Button *ev)
+ngi_item_mouse_down(Ngi_Item *it, Evas_Event_Mouse_Down *ev)
 {
    if (!it || it->delete_me) return;
 
@@ -211,7 +217,7 @@ ngi_item_mouse_down(Ngi_Item *it, Ecore_Event_Mouse_Button *ev)
 }
 
 void
-ngi_item_mouse_up(Ngi_Item *it, Ecore_Event_Mouse_Button *ev)
+ngi_item_mouse_up(Ngi_Item *it, Evas_Event_Mouse_Up *ev)
 {
    if (!it || it->delete_me) return;
 
